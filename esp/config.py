@@ -43,7 +43,8 @@ class ALIFConfig:
 @dataclass(frozen=True)
 class IOConfig:
     encoder: str = "poisson"    # obs in [0,1] -> Bernoulli spikes, p = r_max·obs·dt
-    decoder: str = "argmax"     # filtered output traces -> discrete action
+    decoder: str = "argmax"     # argmax: filtered output traces -> discrete action
+                                # counts: per-env-step output spike counts (evidence task)
     in_pop: int = 8             # input channels per observation dimension (population code)
     r_max: float = 100.0        # max input rate (Hz)
     tau_readout: float = 20.0   # output trace filter (ms)
@@ -115,7 +116,15 @@ class TaskConfig:
     criterion_acc: float = 0.8  # ... both at or above this accuracy
     final_window: int = 50      # D6: final accuracy over the last this-many trials
     substeps: int = 10          # neural steps (of dt) per env step
-    n_cues: int = 2
+    n_cues: int = 2             # reflex: number of cue options (= obs channels)
+    # evidence (Stage 1, D3 — Bellec et al. 2020 timing; all ms, multiples of the env step)
+    evidence_cues: int = 7      # cues per trial (odd); 1 = delayed-response diagnostic
+    cue_ms: float = 100.0
+    cue_gap_ms: float = 50.0
+    delay_ms: float = 1000.0    # sweep axis: 250, 500, 1000, 2000, 4000
+    go_ms: float = 150.0
+    iti_ms: float = 200.0       # gap after the decision; δ is delivered at its start
+    noise_level: float = 0.25   # background-noise channel, fraction of io.r_max
     switch_every: int = 10      # reflex: cue changes every N env steps
     grace_steps: int = 2        # reflex: env steps after a switch that aren't scored
 
@@ -171,7 +180,10 @@ class ExperimentConfig:
 
     @property
     def n_obs(self) -> int:
-        return self.task.n_cues
+        """Observation channels: the task's own count if it defines obs_dim, else n_cues."""
+        from . import tasks   # lazy: tasks imports config
+        m = tasks.get(self.task.name)
+        return int(m.obs_dim(self) if hasattr(m, "obs_dim") else self.task.n_cues)
 
     @property
     def n_in(self) -> int:

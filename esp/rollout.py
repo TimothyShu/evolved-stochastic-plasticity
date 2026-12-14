@@ -40,6 +40,7 @@ class Carry(NamedTuple):
     obs: jnp.ndarray
     reward: jnp.ndarray       # last reward (feeds grounding channels)
     readout: jnp.ndarray      # [n_out] filtered output spikes
+    step_out: jnp.ndarray     # [n_out] output spikes in the current env step (counts decoder)
     key: jax.Array
     # accumulators
     ret: jnp.ndarray
@@ -66,6 +67,10 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     trial = tasks.is_trial_task(task)
     n_trials = int(task.n_trials(cfg)) if trial else 0
     horizon = tasks.horizon(cfg)
+    if cfg.io.decoder == "counts":
+        silent_step = lambda a: (jnp.sum(a) == 0).astype(jnp.int32)
+    else:
+        silent_step = lambda a: (a < 0).astype(jnp.int32)
     pc = cfg.plasticity
     learns = pc.rule != "identity" or pc.noise_sigma > 0 or pc.forgetting
     noisy = pc.noise_sigma > 0 and not pc.forgetting           # per-substep additive noise
@@ -98,7 +103,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
 
         readout = io.update_readout(c.readout, z[-n_out:], cfg)
         c = c._replace(neuron=neuron, w=w, traces=traces, readout=readout, key=k_next,
-                       n_spikes=c.n_spikes + jnp.sum(z))
+                       n_spikes=c.n_spikes + jnp.sum(z), step_out=c.step_out + z[-n_out:])
         return c, None
 
     def forget_step(c: Carry) -> Carry:
@@ -129,12 +134,13 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if trial:
             start = task.events(c.env_state, cfg).start
             c = trial_reset(c, start)
+        c = c._replace(step_out=jnp.zeros(n_out, jnp.float32))
         rec_pre = (jnp.sum(c.neuron.a),
                    jnp.sum(jnp.abs(c.traces.elig)) if c.traces.elig.size else jnp.zeros(()))
         c, _ = jax.lax.scan(substep, c, None, length=cfg.task.substeps, unroll=cfg.scan_unroll)
         if pc.forgetting and learns and not perturb:
             c = forget_step(c)
-        action = io.decode(c.readout, cfg)
+        action = io.decode(c.readout, cfg, c.step_out)
         env_state, obs, reward, done = task.step(c.env_state, action, cfg)
         if trial:
             ev = task.events(env_state, cfg)
@@ -145,7 +151,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         else:
             mod_state, m = neuromod.modulate(c.mod_state, reward, cfg)
         c = c._replace(env_state=env_state, obs=obs, reward=reward, mod_state=mod_state, m=m,
-                       ret=c.ret + reward, n_silent=c.n_silent + (action < 0))
+                       ret=c.ret + reward, n_silent=c.n_silent + silent_step(action))
         if perturb:
             # δ_k credits only kicks that shaped step k's behaviour (applied before it);
             # the new kick is drawn after, so it is first credited by δ_{k+1}.
@@ -162,7 +168,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     c0 = Carry(
         neuron=alif.init_state(cfg.n_neurons), w=ph.w0, traces=plasticity.init_traces(cfg),
         mod_state=neuromod.init(cfg), m=zero, env_state=env_state, obs=obs, reward=zero,
-        readout=jnp.zeros(n_out, jnp.float32), key=k_run,
+        readout=jnp.zeros(n_out, jnp.float32), step_out=jnp.zeros(n_out, jnp.float32), key=k_run,
         ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32),
         outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
     )
@@ -190,6 +196,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
             "trials_completed": c.trial_idx,
             "outcomes": c.outcomes,
         })
+        if hasattr(task, "summary"):
+            metrics.update(task.summary(c.env_state, cfg))
     if record:
         return fitness, metrics, (ph, c), ys
     return fitness, metrics, (ph, c)

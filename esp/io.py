@@ -40,7 +40,10 @@ def update_readout(trace: jnp.ndarray, out_spikes: jnp.ndarray, cfg: ExperimentC
     return d * trace + (1.0 - d) * out_spikes
 
 
-def decode(trace: jnp.ndarray, cfg: ExperimentConfig) -> jnp.ndarray:
-    """Discrete action in {-1, 0, ..., n_out-1}; -1 = silent outputs."""
+def decode(trace: jnp.ndarray, cfg: ExperimentConfig, step_counts: jnp.ndarray | None = None):
+    """argmax: discrete action in {-1, 0, ..., n_out-1}; -1 = silent outputs.
+    counts: the output spike counts of this env step ([n_out]); the task integrates them."""
+    if cfg.io.decoder == "counts":
+        return step_counts
     silent = jnp.max(trace) <= 1e-6
     return jnp.where(silent, -1, jnp.argmax(trace)).astype(jnp.int32)

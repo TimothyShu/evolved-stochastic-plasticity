@@ -1,0 +1,62 @@
+# Stage 1 — evidence accumulation, hand-designed topology, no structural evolution.
+# Spec: project_plan.md §6 (decisions D1–D7, 14–15 Dec 2026).
+name: stage1_evidence
+seed: 0
+dt: 1.0
+scan_unroll: 10
+
+alif:                      # D1 final
+  tau_m: 20.0
+  tau_a: 2000.0
+  t_ref: 2.0
+  v_th: 1.0
+  delta_theta: 0.1         # × v_th, for the ALIF half (LIF half: 0) — set by the W4 topology
+
+io:
+  encoder: poisson
+  decoder: counts          # D3c: output with more spikes over the GO window
+  in_pop: 10               # 4 populations (L, R, GO, noise) × 10 inputs, as in e-prop
+  r_max: 40.0              # Hz when a channel is on
+  tau_readout: 20.0
+  n_reward_channels: 0
+
+plasticity:
+  rule: three_factor       # D5: identity | three_factor | perturbation
+  w_max: 2.0
+  noise_sigma: 0.0
+  forgetting: false        # D5: on (matched, newborn) for perturbation only
+  noise_dist: rademacher
+
+neuromod:
+  kind: external
+  baseline_trials: 10.0    # δ = r − r̄ on reward events; r̄ over ~10 trials (searched in W5)
+
+genome:                    # placeholder until W4 (designed 50 LIF + 50 ALIF topology)
+  decoder: direct
+  n_hidden_max: 100
+  n_out: 2
+  init_hidden_active: 100
+  init_edge_density: 0.10
+  inherit_weights: false
+  w_init_std: 0.3          # D4c: calibrated to ~10 Hz background in W4
+  frac_inhibitory: 0.2
+
+task:
+  name: evidence
+  substeps: 10             # env step = 10 ms
+  n_trials: 200            # D2
+  evidence_cues: 7         # D3a (1 → 7 curriculum available as a diagnostic)
+  cue_ms: 100.0
+  cue_gap_ms: 50.0
+  delay_ms: 1000.0         # D3b sweep: 250, 500, 1000, 2000, 4000
+  go_ms: 150.0
+  iti_ms: 200.0
+  noise_level: 0.25        # background population at 10 Hz
+  criterion_window: 20     # D6
+  criterion_acc: 0.8
+  final_window: 50
+
+evo:                       # unused in Stage 1 (no structural evolution)
+  population_size: 64
+  n_evals: 1
+  n_generations: 1
