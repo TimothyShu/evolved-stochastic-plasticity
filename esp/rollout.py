@@ -24,7 +24,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from . import io, neuromod, noise as noise_mod, plasticity, tasks
+from . import io, metrics as lmetrics, neuromod, noise as noise_mod, plasticity, tasks
 from .config import ExperimentConfig
 from .genome import Genome, decode
 from .substrate import alif
@@ -45,6 +45,9 @@ class Carry(NamedTuple):
     ret: jnp.ndarray
     n_spikes: jnp.ndarray
     n_silent: jnp.ndarray
+    # trial tasks (zero-size for single-trial tasks)
+    outcomes: jnp.ndarray     # [n_trials] 0/1 per completed trial
+    trial_idx: jnp.ndarray    # int32, trials completed so far
 
 
 def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
@@ -52,9 +55,17 @@ def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
     return fitness, metrics
 
 
-def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
-    """rollout plus (phenotype, final carry) — for analysis and firewall tests."""
+def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool = False):
+    """rollout plus (phenotype, final carry) — for analysis and tests.
+
+    record=True also returns a per-env-step trace dict (diagnostics; costs memory):
+      start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
+      set at the end of the step), reward, trace_norm (Σ|eligibility or noise trace|
+      right after any reset)."""
     task = tasks.get(cfg.task.name)
+    trial = tasks.is_trial_task(task)
+    n_trials = int(task.n_trials(cfg)) if trial else 0
+    horizon = tasks.horizon(cfg)
     pc = cfg.plasticity
     learns = pc.rule != "identity" or pc.noise_sigma > 0 or pc.forgetting
     noisy = pc.noise_sigma > 0 and not pc.forgetting           # per-substep additive noise
@@ -103,13 +114,36 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
             c = c._replace(traces=c.traces._replace(elig=n))
         return c
 
+    def trial_reset(c: Carry, start) -> Carry:
+        """D2: at a trial start, reset neuron state, readout and STDP/eligibility traces.
+        Carried: weights, reward baseline, perturbation noise trace (still in effect)."""
+        fresh_tr = plasticity.init_traces(cfg)
+        if perturb:   # Traces.elig is the noise trace — perturbations persist in w
+            fresh_tr = fresh_tr._replace(elig=c.traces.elig)
+        sel = lambda new, old: jax.tree_util.tree_map(lambda n, o: jnp.where(start, n, o), new, old)
+        return c._replace(neuron=sel(alif.init_state(cfg.n_neurons), c.neuron),
+                          readout=sel(jnp.zeros(n_out, jnp.float32), c.readout),
+                          traces=sel(fresh_tr, c.traces))
+
     def env_step(c: Carry, _):
+        if trial:
+            start = task.events(c.env_state, cfg).start
+            c = trial_reset(c, start)
+        rec_pre = (jnp.sum(c.neuron.a),
+                   jnp.sum(jnp.abs(c.traces.elig)) if c.traces.elig.size else jnp.zeros(()))
         c, _ = jax.lax.scan(substep, c, None, length=cfg.task.substeps, unroll=cfg.scan_unroll)
         if pc.forgetting and learns and not perturb:
             c = forget_step(c)
         action = io.decode(c.readout, cfg)
         env_state, obs, reward, done = task.step(c.env_state, action, cfg)
-        mod_state, m = neuromod.modulate(c.mod_state, reward, cfg)
+        if trial:
+            ev = task.events(env_state, cfg)
+            mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event)
+            i = jnp.minimum(c.trial_idx, n_trials - 1)
+            outcomes = c.outcomes.at[i].set(jnp.where(ev.end, ev.correct, c.outcomes[i]))
+            c = c._replace(outcomes=outcomes, trial_idx=c.trial_idx + ev.end.astype(jnp.int32))
+        else:
+            mod_state, m = neuromod.modulate(c.mod_state, reward, cfg)
         c = c._replace(env_state=env_state, obs=obs, reward=reward, mod_state=mod_state, m=m,
                        ret=c.ret + reward, n_silent=c.n_silent + (action < 0))
         if perturb:
@@ -117,7 +151,11 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
             # the new kick is drawn after, so it is first credited by δ_{k+1}.
             c = c._replace(w=plasticity.credit_noise(c.w, c.traces.elig, m, ph.plastic_mask, ph.rp, cfg))
             c = forget_step(c)
-        return c, None
+        if not record:
+            return c, None
+        ys = {"start": start if trial else jnp.zeros((), bool), "a_after_reset": rec_pre[0],
+              "trace_norm": rec_pre[1], "m": m, "reward": reward}
+        return c, ys
 
     env_state, obs = task.reset(k_env, cfg)
     zero = jnp.zeros((), jnp.float32)
@@ -126,8 +164,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
         mod_state=neuromod.init(cfg), m=zero, env_state=env_state, obs=obs, reward=zero,
         readout=jnp.zeros(n_out, jnp.float32), key=k_run,
         ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32),
+        outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
     )
-    c, _ = jax.lax.scan(env_step, c0, None, length=cfg.task.horizon)
+    c, ys = jax.lax.scan(env_step, c0, None, length=horizon)
 
     fitness = c.ret / task.max_return(cfg)
     T_s = cfg.lifetime_steps * cfg.dt * 1e-3
@@ -135,11 +174,24 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
     metrics = {
         "return": c.ret,
         "rate_hz": c.n_spikes / n_active / T_s,
-        "frac_silent": c.n_silent / cfg.task.horizon,
+        "frac_silent": c.n_silent / horizon,
         # Net weight change ‖w_T − w_0‖₁, computed once (not path length, which
         # under noise is dominated by the random walk and cost a pass per step).
         "net_abs_dw": jnp.sum(jnp.abs(c.w - ph.w0)),
     }
+    if trial:
+        tc = cfg.task
+        ttc = lmetrics.criterion_trial(c.outcomes, tc.criterion_window, tc.criterion_acc)
+        metrics.update({
+            "accuracy": jnp.mean(c.outcomes),
+            "final_acc": lmetrics.final_accuracy(c.outcomes, tc.final_window),
+            "trials_to_criterion": ttc,
+            "reached": (ttc < n_trials).astype(jnp.float32),
+            "trials_completed": c.trial_idx,
+            "outcomes": c.outcomes,
+        })
+    if record:
+        return fitness, metrics, (ph, c), ys
     return fitness, metrics, (ph, c)
 
 

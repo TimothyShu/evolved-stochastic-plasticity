@@ -26,10 +26,21 @@ def init(cfg: ExperimentConfig) -> jnp.ndarray:
     return jnp.zeros((), jnp.float32)   # running reward baseline r̄
 
 
-def modulate(state: jnp.ndarray, reward: jnp.ndarray, cfg: ExperimentConfig):
+def modulate(state: jnp.ndarray, reward: jnp.ndarray, cfg: ExperimentConfig, event=None):
+    """event=None: per-env-step modulator (single-trial tasks; Stage 0 behaviour).
+    event (bool): trial tasks — m = r − r̄ on events, 0 otherwise; r̄ updates on events."""
     nm = cfg.neuromod
     if nm.kind != "external":
         raise ValueError(f"neuromod kind '{nm.kind}' not implemented before Stage 3")
+    if event is not None:
+        if nm.baseline_tau > 0:
+            raise ValueError("trial tasks use neuromod.baseline_trials, not baseline_tau")
+        if nm.baseline_trials > 0:
+            d = math.exp(-1.0 / nm.baseline_trials)
+            m = jnp.where(event, reward - state, 0.0)
+            state = jnp.where(event, d * state + (1.0 - d) * reward, state)
+            return state, m
+        return state, jnp.where(event, reward, 0.0)
     if nm.baseline_tau > 0:
         env_dt = cfg.dt * cfg.task.substeps
         d = math.exp(-env_dt / nm.baseline_tau)

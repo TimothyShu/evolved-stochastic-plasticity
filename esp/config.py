@@ -81,7 +81,11 @@ class PlasticityConfig:
 @dataclass(frozen=True)
 class NeuromodConfig:
     kind: str = "external"      # external scalar δ (Stages 1–2)
-    baseline_tau: float = 0.0   # >0: δ = r − running mean (ms); 0: δ = r
+    baseline_tau: float = 0.0   # >0: δ = r − running mean (ms); 0: δ = r  (single-trial tasks)
+    # Trial tasks: δ = r − r̄ on reward events only; r̄ is an EMA over events with this
+    # time constant in trials (0: δ = r). Using baseline_tau there would subtract r̄ on
+    # every silent env step — a continuous, eligibility-gated depression.
+    baseline_trials: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -105,7 +109,11 @@ class GenomeConfig:
 @dataclass(frozen=True)
 class TaskConfig:
     name: str = "reflex"
-    horizon: int = 50           # env steps per lifetime
+    horizon: int = 50           # env steps per lifetime (single-trial tasks; trial tasks compute it)
+    n_trials: int = 200         # trial tasks: trials per lifetime (D2)
+    criterion_window: int = 20  # D6: two consecutive windows of this many trials ...
+    criterion_acc: float = 0.8  # ... both at or above this accuracy
+    final_window: int = 50      # D6: final accuracy over the last this-many trials
     substeps: int = 10          # neural steps (of dt) per env step
     n_cues: int = 2
     switch_every: int = 10      # reflex: cue changes every N env steps
@@ -178,7 +186,8 @@ class ExperimentConfig:
     @property
     def lifetime_steps(self) -> int:
         """Neural timesteps per lifetime — the scan length (dominant cost)."""
-        return self.task.horizon * self.task.substeps
+        from . import tasks   # lazy: tasks imports config
+        return tasks.horizon(self) * self.task.substeps
 
 
 def check_dt(cfg: ExperimentConfig) -> None:
