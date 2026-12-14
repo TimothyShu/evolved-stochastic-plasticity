@@ -118,7 +118,7 @@ def test_membrane_decay_is_exact_exponential():
 
 
 def test_config_resolution():
-    assert adaptation_jump(ALIFConfig(), DT) == 0.2                      # D1 default
+    assert adaptation_jump(ALIFConfig(), DT) == 0.1                      # D1 final
     assert adaptation_jump(ALIFConfig(delta_theta=0.05), DT) == 0.05
     with pytest.raises(ValueError):
         replace(ExperimentConfig(), **{"alif.beta": 1.8, "alif.delta_theta": 0.2})

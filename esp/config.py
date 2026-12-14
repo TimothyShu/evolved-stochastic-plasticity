@@ -28,13 +28,13 @@ import yaml
 @dataclass(frozen=True)
 class ALIFConfig:
     tau_m: float = 20.0     # membrane time constant (ms)
-    tau_a: float = 700.0    # threshold-adaptation time constant (ms); plan range 200–2000
+    tau_a: float = 2000.0   # threshold-adaptation time constant (ms); D1 (Stage 0 yaml pins 700)
     t_ref: float = 2.0      # absolute refractory period (ms) — a duration
     v_th: float = 1.0       # baseline threshold (dimensionless)
     # Adaptation strength = per-spike threshold jump Δθ, as a fraction of v_th (D1).
     # θ = v_th + a,  a <- ρ·a + Δθ·v_th·z  (ρ = e^(−dt/τ_a)). Δθ = 0 gives plain LIF.
     # Per-neuron in the phenotype; this is the value for adaptive neurons.
-    delta_theta: float | None = None   # default 0.2 when neither field is set
+    delta_theta: float | None = None   # default 0.1 when neither field is set
     # Legacy LSNN form (Stage 0 runs): θ = v_th + β·a, a <- ρ·a + (1−ρ)·z — identical
     # dynamics with Δθ·v_th = β(1−ρ). Kept so saved configs with `beta` still load.
     beta: float | None = None
@@ -294,7 +294,7 @@ def replace(cfg: ExperimentConfig, **dotted) -> ExperimentConfig:
     return from_dict(d)
 
 
-DEFAULT_DELTA_THETA = 0.2   # D1: fraction of v_th
+DEFAULT_DELTA_THETA = 0.1   # D1 final (single-neuron memory test, 15 Dec 2026): fraction of v_th
 
 
 def adaptation_jump(alif: "ALIFConfig", dt: float) -> float:
