@@ -1,16 +1,20 @@
 """
 substrate/alif.py — Adaptive leaky integrate-and-fire (ALIF), hard spikes.
 
-    step(state, pre_spikes, w_eff, cfg, dt) -> (state, spikes)
+    step(state, pre, w, active, delta_theta, cfg, dt) -> (state, spikes)
 
 Dynamics per step (exact exponential decay, so unconditionally stable; the
 dt <= tau/10 bound is an accuracy constraint on spike timing):
 
     v  <- α·v + Wᵀ·pre               α = exp(-dt/τ_m)
-    A   = v_th + β·a                   adaptive threshold
+    A   = v_th + a                     adaptive threshold
     z   = [v >= A] ∧ [ref == 0]        hard Heaviside — no surrogate
     v  <- v − z·A                      soft reset (LSNN convention)
-    a  <- ρ·a + (1−ρ)·z                ρ = exp(-dt/τ_a)
+    a  <- ρ·a + Δθ_i·z                 ρ = exp(-dt/τ_a); Δθ_i per neuron (0 = LIF)
+
+`a` is in v_th units: one spike raises the threshold by Δθ_i, decaying over τ_a.
+Steady state at rate r: a ≈ Δθ·r·τ_a (e.g. 0.2 × 10 Hz × 0.7 s = 1.4·v_th).
+The legacy LSNN form (θ = v_th + β·a_LSNN) is the special case Δθ = β(1−ρ).
     ref<- z ? n_ref : max(ref−1, 0)    n_ref = ceil(t_ref/dt)
 
 Synaptic input is a delta jump of W per presynaptic spike (units of v_th), so
@@ -51,6 +55,7 @@ def step(
     pre: jnp.ndarray,       # [n_pre] signed presynaptic spikes (inputs ++ previous z) ⊙ Dale sign
     w: jnp.ndarray,         # [n_pre, N] weight magnitudes
     active: jnp.ndarray,    # [N] bool — inactive slots never spike
+    delta_theta: jnp.ndarray,   # [N] per-spike threshold jump (v_th units); 0 = LIF
     cfg: ALIFConfig,
     dt: float,
 ) -> tuple[ALIFState, jnp.ndarray]:
@@ -58,9 +63,9 @@ def step(
     rho = math.exp(-dt / cfg.tau_a)
 
     v = alpha * state.v + pre @ w
-    thr = cfg.v_th + cfg.beta * state.a
+    thr = cfg.v_th + state.a
     z = ((v >= thr) & (state.ref == 0) & active).astype(jnp.float32)
     v = v - z * thr
-    a = rho * state.a + (1.0 - rho) * z
+    a = rho * state.a + delta_theta * z
     ref = jnp.where(z > 0, n_ref_steps(cfg, dt), jnp.maximum(state.ref - 1, 0))
     return ALIFState(v=v, a=a, ref=ref.astype(jnp.int32), z=z), z

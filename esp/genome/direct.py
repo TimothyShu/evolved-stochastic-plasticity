@@ -35,7 +35,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from ..config import ExperimentConfig
+from ..config import ExperimentConfig, adaptation_jump
 from ..plasticity import RuleParams
 
 N_RULE_PARAMS = 6   # tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior — normalised to [0, 1]
@@ -58,6 +58,7 @@ class Phenotype(NamedTuple):
     plastic_mask: jnp.ndarray  # [n_pre, N] bool — the firewall
     active: jnp.ndarray        # [N] bool
     rp: RuleParams
+    delta_theta: jnp.ndarray   # [N] per-spike threshold jump (v_th units); 0 = LIF
 
 
 # ── index helpers ────────────────────────────────────────────────────────────
@@ -177,4 +178,8 @@ def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
     if cfg.plasticity.rule == "identity":
         plastic_mask = jnp.zeros_like(plastic_mask)
 
-    return Phenotype(w0, sign_pre, plastic_mask, genome.active, decode_rule(genome.rule, cfg))
+    # Direct encoding: every neuron adaptive (Stage 0 behaviour). Designed topologies
+    # (Stage 1) set a LIF/ALIF mix; Stage 2 makes Δθ a per-neuron gene.
+    delta_theta = jnp.full(cfg.n_neurons, adaptation_jump(cfg.alif, cfg.dt), jnp.float32)
+    return Phenotype(w0, sign_pre, plastic_mask, genome.active, decode_rule(genome.rule, cfg),
+                     delta_theta)

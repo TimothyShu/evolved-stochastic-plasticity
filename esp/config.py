@@ -17,6 +17,7 @@ Evolved time constants cannot be checked here; genome.decode clips them to
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,13 @@ class ALIFConfig:
     tau_a: float = 700.0    # threshold-adaptation time constant (ms); plan range 200–2000
     t_ref: float = 2.0      # absolute refractory period (ms) — a duration
     v_th: float = 1.0       # baseline threshold (dimensionless)
-    beta: float = 1.8       # adaptation strength (LSNN convention); tune at Stage 1
+    # Adaptation strength = per-spike threshold jump Δθ, as a fraction of v_th (D1).
+    # θ = v_th + a,  a <- ρ·a + Δθ·v_th·z  (ρ = e^(−dt/τ_a)). Δθ = 0 gives plain LIF.
+    # Per-neuron in the phenotype; this is the value for adaptive neurons.
+    delta_theta: float | None = None   # default 0.2 when neither field is set
+    # Legacy LSNN form (Stage 0 runs): θ = v_th + β·a, a <- ρ·a + (1−ρ)·z — identical
+    # dynamics with Δθ·v_th = β(1−ρ). Kept so saved configs with `beta` still load.
+    beta: float | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +201,11 @@ def check_dt(cfg: ExperimentConfig) -> None:
         )
     if cfg.alif.t_ref < cfg.dt:
         raise ValueError(f"t_ref={cfg.alif.t_ref} ms < dt={cfg.dt} ms: refractory unresolvable")
+    al = cfg.alif
+    if al.beta is not None and al.delta_theta is not None:
+        raise ValueError("set alif.delta_theta or the legacy alif.beta, not both")
+    if (al.delta_theta or 0.0) < 0 or (al.beta or 0.0) < 0:
+        raise ValueError("adaptation strength must be >= 0")
     pc = cfg.plasticity
     if pc.rule not in ("identity", "three_factor", "stdp", "perturbation"):
         raise ValueError(f"plasticity.rule '{pc.rule}' not in (identity, three_factor, stdp, perturbation)")
@@ -280,3 +292,14 @@ def replace(cfg: ExperimentConfig, **dotted) -> ExperimentConfig:
             node = node[p]
         node[leaf] = v
     return from_dict(d)
+
+
+DEFAULT_DELTA_THETA = 0.2   # D1: fraction of v_th
+
+
+def adaptation_jump(alif: "ALIFConfig", dt: float) -> float:
+    """Absolute per-spike threshold jump (v_th units) for an adaptive neuron."""
+    if alif.beta is not None:
+        return alif.beta * (1.0 - math.exp(-dt / alif.tau_a))
+    frac = DEFAULT_DELTA_THETA if alif.delta_theta is None else alif.delta_theta
+    return frac * alif.v_th

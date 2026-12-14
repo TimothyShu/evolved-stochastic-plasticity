@@ -75,7 +75,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
         pre = jnp.concatenate([x, c.neuron.z])
         # Dale sign applied to the spike vector: (pre ⊙ s)·W = pre·(diag(s) W).
         # Exact (±1 products), and the matvec streams W directly — no signed copy.
-        neuron, z = alif.step(c.neuron, pre * ph.sign_pre, c.w, ph.active, cfg.alif, cfg.dt)
+        neuron, z = alif.step(c.neuron, pre * ph.sign_pre, c.w, ph.active, ph.delta_theta,
+                              cfg.alif, cfg.dt)
 
         if substep_learns:
             noise = noise_mod.sample(k_noise, c.w.shape, pc.noise_dist) if noisy else None
