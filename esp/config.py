@@ -116,7 +116,7 @@ class EvoConfig:
     rule_sigma: float = 0.1         # in log/normalised rule-param space
     position_sigma: float = 0.05
     type_flip_prob: float = 0.02
-    plastic_flip_prob: float = 0.01
+    plastic_flip_prob: float = 0.001   # D8: neutral drift τ = 1/(2p) = 500 gens (0.01 → 50; confirmed by identity control)
     add_node_prob: float = 0.05
     remove_node_prob: float = 0.05
     add_edge_prob: float = 0.1

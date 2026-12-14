@@ -17,7 +17,15 @@ set -euo pipefail
 
 cd "${FORGE_PROJECT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 
-git pull --ff-only 2>&1 || echo "[run.sh] WARN: git pull failed, using current code"
+# Pull, then re-exec: bash reads a script incrementally from the file it opened,
+# and git replaces files rather than editing them in place, so without the exec
+# the rest of THIS job would run the pre-pull run.sh (seen 14 Dec 2026: a new
+# benchmark param was dropped by the old filter list).
+if [ -z "${ESP_RUNSH_PULLED:-}" ]; then
+    git pull --ff-only 2>&1 || echo "[run.sh] WARN: git pull failed, using current code"
+    export ESP_RUNSH_PULLED=1
+    exec bash "$0" "$@"
+fi
 echo "[run.sh] commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown) gpu=${FORGE_GPU:-?}"
 
 MODE="${FORGE_PARAM_MODE:-evolve}"
