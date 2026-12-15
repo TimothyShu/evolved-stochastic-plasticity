@@ -68,7 +68,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     record=True also returns a per-env-step trace dict (diagnostics; costs memory):
       start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
       set at the end of the step), reward, trace_norm (Σ|eligibility or noise trace|
-      right after any reset)."""
+      right after any reset). record="full" adds spike_counts [T, N] (uint8, per env
+      step) and env (the task state after each step) — for decoding analyses."""
+    full = record == "full"
     task = tasks.get(cfg.task.name)
     trial = tasks.is_trial_task(task)
     n_trials = int(task.n_trials(cfg)) if trial else 0
@@ -113,7 +115,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         readout = io.update_readout(c.readout, z[-n_out:], cfg)
         c = c._replace(neuron=neuron, w=w, traces=traces, readout=readout, key=k_next,
                        n_spikes=c.n_spikes + jnp.sum(z), step_out=c.step_out + z[-n_out:])
-        return c, None
+        return c, (z if full else None)
 
     def forget_step(c: Carry) -> Carry:
         """Once per env step: exact AR(1) over the interval (see plasticity.forget).
@@ -148,7 +150,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         spikes_before = c.n_spikes
         rec_pre = (jnp.sum(c.neuron.a),
                    jnp.sum(jnp.abs(c.traces.elig)) if c.traces.elig.size else jnp.zeros(()))
-        c, _ = jax.lax.scan(substep, c, None, length=cfg.task.substeps, unroll=cfg.scan_unroll)
+        c, zs = jax.lax.scan(substep, c, None, length=cfg.task.substeps, unroll=cfg.scan_unroll)
         if pc.forgetting and learns and not perturb:
             c = forget_step(c)
         out_step = jnp.sum(c.step_out)
@@ -177,6 +179,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         ys = {"start": start if trial else jnp.zeros((), bool), "a_after_reset": rec_pre[0],
               "trace_norm": rec_pre[1], "m": m, "reward": reward,
               "hidden_spikes": hidden_step, "out_spikes": out_step}
+        if full:   # per-neuron spike counts this env step + the task state after it
+            ys["spike_counts"] = jnp.sum(zs, 0).astype(jnp.uint8)
+            ys["env"] = env_state
         return c, ys
 
     env_state, obs = task.reset(k_env, cfg)
