@@ -80,6 +80,7 @@ class EvidenceState(NamedTuple):
     n_decisions: jnp.ndarray  # int32
     n_silent: jnp.ndarray     # int32: decisions with zero GO-window output spikes
     n_correct: jnp.ndarray    # int32
+    go_spikes: jnp.ndarray    # float: output spikes summed over all GO windows
     key: jax.Array
 
 
@@ -110,7 +111,8 @@ def reset(key: jax.Array, cfg: ExperimentConfig):
     sides, target, key = _new_trial(key, cfg)
     z = jnp.zeros((), jnp.int32)
     s = EvidenceState(z, sides, target, jnp.zeros(cfg.genome.n_out, jnp.float32),
-                      jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z, key)
+                      jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z,
+                      jnp.zeros((), jnp.float32), key)
     return s, _obs(s, tm, cfg)
 
 
@@ -138,6 +140,7 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
         n_decisions=s.n_decisions + decide.astype(jnp.int32),
         n_silent=s.n_silent + silent.astype(jnp.int32),
         n_correct=s.n_correct + correct.astype(jnp.int32),
+        go_spikes=s.go_spikes + jnp.where(decide, jnp.sum(counts), 0.0),
         key=jnp.where(wrap, key_n, s.key),
     )
     return s2, _obs(s2, tm, cfg), reward, jnp.zeros((), bool)
@@ -172,4 +175,5 @@ def summary(s: EvidenceState, cfg: ExperimentConfig) -> dict:
     acc_responded separates 'chose wrong' from 'did not respond'."""
     responded = s.n_decisions - s.n_silent
     return {"frac_silent_decisions": s.n_silent / jnp.maximum(s.n_decisions, 1),
-            "acc_responded": s.n_correct / jnp.maximum(responded, 1)}
+            "acc_responded": s.n_correct / jnp.maximum(responded, 1),
+            "go_spikes_per_trial": s.go_spikes / jnp.maximum(s.n_decisions, 1)}

@@ -59,6 +59,7 @@ class Phenotype(NamedTuple):
     active: jnp.ndarray        # [N] bool
     rp: RuleParams
     delta_theta: jnp.ndarray   # [N] per-spike threshold jump (v_th units); 0 = LIF
+    w_std: jnp.ndarray         # [n_pre, N] birth std per synapse (matched-forgetting target)
 
 
 # ── index helpers ────────────────────────────────────────────────────────────
@@ -163,8 +164,16 @@ def decode_rule(rule: jnp.ndarray, cfg: ExperimentConfig) -> RuleParams:
 def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
     gc = cfg.genome
     conn = connected(genome, cfg)
+    designed = gc.decoder == "designed"
+    if designed:
+        from . import designed as dsg   # local: designed imports this module
+        w_std = dsg.weight_std(genome, cfg)
+    else:
+        w_std = jnp.full(genome.w.shape, gc.w_init_std, jnp.float32)
     if gc.inherit_weights:
         w0 = genome.w
+    elif designed:
+        w0 = jnp.abs(jax.random.normal(key, genome.w.shape)) * w_std
     else:
         w0 = jnp.abs(jax.random.normal(key, genome.w.shape)) * gc.w_init_std
     w0 = jnp.clip(w0, 0.0, cfg.plasticity.w_max) * conn
@@ -180,6 +189,9 @@ def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
 
     # Direct encoding: every neuron adaptive (Stage 0 behaviour). Designed topologies
     # (Stage 1) set a LIF/ALIF mix; Stage 2 makes Δθ a per-neuron gene.
-    delta_theta = jnp.full(cfg.n_neurons, adaptation_jump(cfg.alif, cfg.dt), jnp.float32)
+    if designed:
+        delta_theta = dsg.delta_theta(cfg)
+    else:
+        delta_theta = jnp.full(cfg.n_neurons, adaptation_jump(cfg.alif, cfg.dt), jnp.float32)
     return Phenotype(w0, sign_pre, plastic_mask, genome.active, decode_rule(genome.rule, cfg),
-                     delta_theta)
+                     delta_theta, w_std)

@@ -91,7 +91,19 @@ class NeuromodConfig:
 
 @dataclass(frozen=True)
 class GenomeConfig:
-    decoder: str = "direct"
+    decoder: str = "direct"     # direct | designed (Stage 1 hand-designed topology, see genome/designed.py)
+    # designed topology (D4) — used only when decoder == "designed"
+    design_n_lif: int = 50          # hidden slots [0, n_lif) are LIF, the rest ALIF
+    design_p_in: float = 1.0        # input channel → hidden connection prob
+    design_p_rec: float = 0.10      # hidden → hidden (no self-loops)
+    design_p_out: float = 1.0       # hidden → output
+    design_go_channel: int = 2      # obs dim of the GO cue (evidence: L, R, GO, noise); -1 = none
+    design_scale_in: float = 1.0    # per-pathway birth-std multipliers (× w_init_std);
+    design_scale_rec: float = 1.0   #   calibrated in W4 (scripts/calibrate_design.py)
+    design_scale_out: float = 1.0
+    design_scale_go: float = 1.0
+    design_inh_gain: float = 4.0    # inhibitory sources ×g: 0.8·1 = 0.2·4 balances mean E/I
+    design_readout_only: bool = False   # D4b control: only hidden → output plastic
     n_hidden_max: int = 64          # hidden slots (padded)
     n_out: int = 2                  # output neurons (last slots)
     init_hidden_active: int = 32

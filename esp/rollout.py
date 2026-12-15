@@ -46,6 +46,7 @@ class Carry(NamedTuple):
     ret: jnp.ndarray
     n_spikes: jnp.ndarray
     n_silent: jnp.ndarray
+    out_total: jnp.ndarray    # output-neuron spikes over the lifetime
     # trial tasks (zero-size for single-trial tasks)
     outcomes: jnp.ndarray     # [n_trials] 0/1 per completed trial
     trial_idx: jnp.ndarray    # int32, trials completed so far
@@ -67,6 +68,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     trial = tasks.is_trial_task(task)
     n_trials = int(task.n_trials(cfg)) if trial else 0
     horizon = tasks.horizon(cfg)
+    designed = cfg.genome.decoder == "designed"
     if cfg.io.decoder == "counts":
         silent_step = lambda a: (jnp.sum(a) == 0).astype(jnp.int32)
     else:
@@ -111,10 +113,11 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         Under 'perturbation' the applied kick b·ξ is also added to the noise trace."""
         k_next, k_f = jax.random.split(c.key)
         xi = noise_mod.sample(k_f, c.w.shape, pc.noise_dist) if forget_noisy else None
-        w = plasticity.forget(c.w, xi, ph.plastic_mask, ph.rp, cfg, env_interval, ph.w0)
+        w = plasticity.forget(c.w, xi, ph.plastic_mask, ph.rp, cfg, env_interval, ph.w0,
+                              ph.w_std if designed else None)
         c = c._replace(w=w, key=k_next)
         if perturb:
-            _, b = plasticity.forget_coeffs(ph.rp, cfg, env_interval)
+            _, b = plasticity.forget_coeffs(ph.rp, cfg, env_interval, ph.w_std if designed else None)
             n = plasticity.update_noise_trace(c.traces.elig, b * xi, ph.rp, env_interval)
             c = c._replace(traces=c.traces._replace(elig=n))
         return c
@@ -135,11 +138,15 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
             start = task.events(c.env_state, cfg).start
             c = trial_reset(c, start)
         c = c._replace(step_out=jnp.zeros(n_out, jnp.float32))
+        spikes_before = c.n_spikes
         rec_pre = (jnp.sum(c.neuron.a),
                    jnp.sum(jnp.abs(c.traces.elig)) if c.traces.elig.size else jnp.zeros(()))
         c, _ = jax.lax.scan(substep, c, None, length=cfg.task.substeps, unroll=cfg.scan_unroll)
         if pc.forgetting and learns and not perturb:
             c = forget_step(c)
+        out_step = jnp.sum(c.step_out)
+        hidden_step = c.n_spikes - spikes_before - out_step
+        c = c._replace(out_total=c.out_total + out_step)
         action = io.decode(c.readout, cfg, c.step_out)
         env_state, obs, reward, done = task.step(c.env_state, action, cfg)
         if trial:
@@ -160,7 +167,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if not record:
             return c, None
         ys = {"start": start if trial else jnp.zeros((), bool), "a_after_reset": rec_pre[0],
-              "trace_norm": rec_pre[1], "m": m, "reward": reward}
+              "trace_norm": rec_pre[1], "m": m, "reward": reward,
+              "hidden_spikes": hidden_step, "out_spikes": out_step}
         return c, ys
 
     env_state, obs = task.reset(k_env, cfg)
@@ -169,7 +177,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         neuron=alif.init_state(cfg.n_neurons), w=ph.w0, traces=plasticity.init_traces(cfg),
         mod_state=neuromod.init(cfg), m=zero, env_state=env_state, obs=obs, reward=zero,
         readout=jnp.zeros(n_out, jnp.float32), step_out=jnp.zeros(n_out, jnp.float32), key=k_run,
-        ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32),
+        ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32), out_total=zero,
         outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
     )
     c, ys = jax.lax.scan(env_step, c0, None, length=horizon)
@@ -180,6 +188,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     metrics = {
         "return": c.ret,
         "rate_hz": c.n_spikes / n_active / T_s,
+        "rate_hidden_hz": (c.n_spikes - c.out_total)
+                          / jnp.maximum(jnp.sum(ph.active[:-n_out]), 1) / T_s,
         "frac_silent": c.n_silent / horizon,
         # Net weight change ‖w_T − w_0‖₁, computed once (not path length, which
         # under noise is dominated by the random walk and cost a pass per step).

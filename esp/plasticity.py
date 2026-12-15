@@ -143,11 +143,13 @@ def apply(w: jnp.ndarray, dw: jnp.ndarray, plastic_mask: jnp.ndarray, cfg: Exper
     return jnp.where(plastic_mask, w_new, w)
 
 
-def forget_coeffs(rp: RuleParams, cfg: ExperimentConfig, interval: float):
-    """(a, b) for the reflected AR(1) step over `interval` ms:  w <- |a·w + b·ξ|."""
+def forget_coeffs(rp: RuleParams, cfg: ExperimentConfig, interval: float, w_std=None):
+    """(a, b) for the reflected AR(1) step over `interval` ms:  w <- |a·w + b·ξ|.
+    w_std: per-synapse birth std (designed topologies); default the global w_init_std."""
     a = jnp.exp(-interval / rp.tau_prior)
     if cfg.plasticity.noise_mode == "matched":
-        b = cfg.genome.w_init_std * jnp.sqrt(1.0 - a * a)
+        s = cfg.genome.w_init_std if w_std is None else w_std
+        b = s * jnp.sqrt(1.0 - a * a)
     else:
         b = jnp.asarray(cfg.plasticity.noise_sigma * math.sqrt(interval))
     return a, b
@@ -167,6 +169,7 @@ def forget(
     cfg: ExperimentConfig,
     interval: float,
     w0: jnp.ndarray | None = None,
+    w_std: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Forgetting over `interval` ms (firewalled by plastic_mask); target per
     cfg.plasticity.forget_target — see config.PlasticityConfig.
@@ -186,7 +189,7 @@ def forget(
     """
     target = cfg.plasticity.forget_target
     w_max = cfg.plasticity.w_max
-    a, b = forget_coeffs(rp, cfg, interval)
+    a, b = forget_coeffs(rp, cfg, interval, w_std)
     if target == "newborn":
         w_new = a * w
         if noise is not None:
