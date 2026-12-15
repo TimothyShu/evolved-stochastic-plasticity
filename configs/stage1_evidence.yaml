@@ -31,15 +31,26 @@ neuromod:
   kind: external
   baseline_trials: 10.0    # δ = r − r̄ on reward events; r̄ over ~10 trials (searched in W5)
 
-genome:                    # placeholder until W4 (designed 50 LIF + 50 ALIF topology)
-  decoder: direct
+genome:                    # W4: hand-designed topology (esp/genome/designed.py)
+  decoder: designed
   n_hidden_max: 100
   n_out: 2
-  init_hidden_active: 100
-  init_edge_density: 0.10
   inherit_weights: false
-  w_init_std: 0.3          # D4c: calibrated to ~10 Hz background in W4
+  w_init_std: 0.3
   frac_inhibitory: 0.2
+  design_n_lif: 50         # D4a: 50 LIF + 50 ALIF
+  design_p_in: 1.0
+  design_p_rec: 0.10
+  design_p_out: 1.0
+  design_inh_gain: 4.0
+  design_readout_only: false   # D4b control: true = only hidden->out plastic
+  # D4c calibration (scripts/calibrate_design.py, identity rule, 12 nets x 10 trials):
+  # unit scales give delay-window hidden rate 9.1 Hz, cue 62 Hz, 4% silent GO
+  # windows, 33 output spikes/GO, chance accuracy. GO->out scaffold is frozen.
+  design_scale_in: 1.0
+  design_scale_rec: 1.0
+  design_scale_out: 1.0
+  design_scale_go: 1.0
 
 task:
   name: evidence
