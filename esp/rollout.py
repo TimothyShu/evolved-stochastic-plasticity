@@ -57,8 +57,13 @@ def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
     return fitness, metrics
 
 
-def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool = False):
+def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool = False,
+             rp=None, baseline_decay=None):
     """rollout plus (phenotype, final carry) — for analysis and tests.
+
+    rp (RuleParams, physical units) replaces the genome's decoded rule params, and
+    baseline_decay (scalar, trial tasks) the per-trial r̄ EMA factor — both may be
+    traced, for the no-evolution meta-parameter search (esp/search.py).
 
     record=True also returns a per-env-step trace dict (diagnostics; costs memory):
       start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
@@ -86,6 +91,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
 
     k_dec, k_env, k_run = jax.random.split(key, 3)
     ph = decode(genome, k_dec, cfg)
+    if rp is not None:
+        ph = ph._replace(rp=rp)
 
     def substep(c: Carry, _):
         k_next, k_enc, k_noise = jax.random.split(c.key, 3)
@@ -151,7 +158,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         env_state, obs, reward, done = task.step(c.env_state, action, cfg)
         if trial:
             ev = task.events(env_state, cfg)
-            mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event)
+            mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,
+                                                 baseline_decay)
             i = jnp.minimum(c.trial_idx, n_trials - 1)
             outcomes = c.outcomes.at[i].set(jnp.where(ev.end, ev.correct, c.outcomes[i]))
             c = c._replace(outcomes=outcomes, trial_idx=c.trial_idx + ev.end.astype(jnp.int32))

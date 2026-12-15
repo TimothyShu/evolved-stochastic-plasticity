@@ -5,9 +5,10 @@
 # venv, and cd'd here. Contract: forge-queue backend/docs/conventions.md.
 #
 # Job-spec params:
-#   mode:   evolve (default) | benchmark
-#   config: base YAML (default configs/stage0_reflex.yaml) — passed as --config,
-#           not flattened: esp configs are nested.
+#   mode:   evolve (default) | benchmark | search (Stage 1 rule meta-param search)
+#   config: base YAML — passed as --config, not flattened: esp configs are nested.
+#           Empty = per-mode default (evolve/benchmark: configs/stage0_reflex.yaml,
+#           search: configs/stage1_evidence.yaml).
 #   set:    space-separated dotted overrides, e.g.
 #           "plasticity.rule=three_factor evo.population_size=512"
 #           (dots can't survive FORGE_PARAM_* env names, hence this param)
@@ -32,7 +33,8 @@ MODE="${FORGE_PARAM_MODE:-evolve}"
 case "$MODE" in
     evolve)    SCRIPT=scripts/run_experiment.py ;;
     benchmark) SCRIPT=scripts/benchmark.py ;;
-    *) echo "[run.sh] unknown mode '$MODE' (evolve|benchmark)"; exit 2 ;;
+    search)    SCRIPT=scripts/rule_search.py ;;
+    *) echo "[run.sh] unknown mode '$MODE' (evolve|benchmark|search)"; exit 2 ;;
 esac
 
 readarray -t ARGS < <(MODE="$MODE" python3 - <<'PY'
@@ -48,12 +50,15 @@ mode = os.environ["MODE"]
 ACCEPTS = {
     "evolve": {"n-replicates", "seed", "pop-size", "n-generations", "n-evals", "rule",
                "horizon", "checkpoint-every", "early-stop-window", "resume", "smoke-test", "quiet"},
+    "search": {"rules", "delays", "fixed-delay", "n-samples", "n-tune-seeds", "n-test-seeds",
+               "max-batch", "seed", "smoke-test"},
     "benchmark": {"hidden", "pop", "rules", "unroll", "noise", "forgetting", "forget-target", "noise-dist", "n-evals", "repeats", "allow-cpu"},
 }[mode]
 
-out = ["--config", params.pop("config", "") or "configs/stage0_reflex.yaml"]
+default_cfg = "configs/stage1_evidence.yaml" if mode == "search" else "configs/stage0_reflex.yaml"
+out = ["--config", params.pop("config", "") or default_cfg]
 sets = shlex.split(params.pop("set", ""))
-if mode == "evolve":
+if mode in ("evolve", "search"):
     for kv in sets:
         out += ["--set", kv]
 elif sets:
@@ -73,7 +78,7 @@ PY
 )
 
 if [ -n "${FORGE_RUN_DIR:-}" ]; then
-    if [ "$MODE" = evolve ]; then
+    if [ "$MODE" = evolve ] || [ "$MODE" = search ]; then
         ARGS+=(--output-dir "$FORGE_RUN_DIR")
     else
         ARGS+=(--out "$FORGE_RUN_DIR/bench.csv")

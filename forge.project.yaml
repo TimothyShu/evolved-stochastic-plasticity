@@ -5,8 +5,8 @@ name: esp
 description: evolved-stochastic-plasticity — evolved SNN structure + online three-factor plasticity
 venv: ~/jax-env
 params:
-  - {name: mode,          type: enum,  choices: [evolve, benchmark], default: evolve}
-  - {name: config,        type: str,   default: "configs/stage0_reflex.yaml"}
+  - {name: mode,          type: enum,  choices: [evolve, benchmark, search], default: evolve}
+  - {name: config,        type: str,   default: "", help: "empty = per-mode default (search: configs/stage1_evidence.yaml, else stage0_reflex)"}
   - {name: set,           type: str,   default: "", help: "dotted overrides, space-separated: plasticity.rule=three_factor evo.n_evals=8"}
   # evolve mode
   - {name: n-replicates,  type: int,   default: 3}
@@ -16,10 +16,17 @@ params:
   - {name: rule,          type: enum,  choices: [identity, three_factor, stdp, perturbation], default: identity}
   - {name: seed,          type: int,   default: 0}
   - {name: smoke-test,    type: bool,  default: false}
+  # search mode (Stage 1 W5: no evolution, rule meta-param random search)
+  - {name: rules,         type: str,   default: "identity,three_factor,perturbation", help: "search/benchmark: rules"}
+  - {name: delays,        type: str,   default: "250,500,1000,2000,4000", help: "search: delays (ms)"}
+  - {name: fixed-delay,   type: float, default: 1000, help: "search: delay whose best set is then fixed across delays"}
+  - {name: n-samples,     type: int,   default: 64,  help: "search: parameter sets per rule"}
+  - {name: n-tune-seeds,  type: int,   default: 16,  help: "search: lifetimes per set (tuning)"}
+  - {name: n-test-seeds,  type: int,   default: 64,  help: "search: fresh lifetimes for reporting"}
+  - {name: max-batch,     type: int,   default: 1024, help: "search: lifetimes per device call"}
   # benchmark mode (Stage 0 gate)
   - {name: hidden,        type: str,   default: "64,256,512", help: "benchmark: hidden sizes"}
   - {name: pop,           type: str,   default: "256,1024,4096", help: "benchmark: population sizes"}
-  - {name: rules,         type: str,   default: "identity,three_factor", help: "benchmark: rules"}
   - {name: unroll,        type: str,   default: "10", help: "benchmark: inner-scan unroll values"}
   - {name: forgetting,    type: bool,  default: false, help: "benchmark: decay-to-newborn + matched noise"}
   - {name: forget-target, type: enum,  choices: [newborn, own_init, none], default: newborn, help: "benchmark: forgetting target"}
