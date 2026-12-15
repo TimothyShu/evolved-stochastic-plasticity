@@ -104,6 +104,16 @@ class GenomeConfig:
     design_scale_go: float = 1.0
     design_inh_gain: float = 4.0    # inhibitory sources ×g: 0.8·1 = 0.2·4 balances mean E/I
     design_readout_only: bool = False   # D4b control: only hidden → output plastic
+    # Output competition: frozen mutual inhibition between output neurons (× w_init_std);
+    # 0 = off. Outputs then project only to each other, inhibitorily (sign per source).
+    design_wta: float = 0.0
+    # GO → output scaffold weights: deterministic and identical (= the half-normal mean
+    # w_std·√(2/π)) instead of random, so neither output starts with a GO-drive advantage.
+    design_go_fixed: bool = False
+    # Split the GO population: channel i drives output (i mod n_out) only, so each output
+    # gets PRIVATE Poisson drive — independent noise makes the initial choice stochastic
+    # (≈50/50 exploration) instead of a deterministic function of shared input.
+    design_go_split: bool = False
     n_hidden_max: int = 64          # hidden slots (padded)
     n_out: int = 2                  # output neurons (last slots)
     init_hidden_active: int = 32

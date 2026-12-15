@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import math
+
 import jax
 import jax.numpy as jnp
 
@@ -174,6 +176,8 @@ def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
         w0 = genome.w
     elif designed:
         w0 = jnp.abs(jax.random.normal(key, genome.w.shape)) * w_std
+        if gc.design_go_fixed:
+            w0 = jnp.where(dsg.go_block(cfg), w_std * math.sqrt(2.0 / math.pi), w0)
     else:
         w0 = jnp.abs(jax.random.normal(key, genome.w.shape)) * gc.w_init_std
     w0 = jnp.clip(w0, 0.0, cfg.plasticity.w_max) * conn
