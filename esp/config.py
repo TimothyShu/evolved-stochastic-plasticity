@@ -178,13 +178,37 @@ class EvoConfig:
     plastic_flip_prob: float = 0.001   # D8: neutral drift τ = 1/(2p) = 500 gens (0.01 → 50; confirmed by identity control)
     add_node_prob: float = 0.05
     remove_node_prob: float = 0.05
-    add_edge_prob: float = 0.1
-    remove_edge_prob: float = 0.1
-    # Percentage-fitness penalties (ported): penalty = frac·f_raw·C/C0
+    add_edge_prob: float = 0.1      # edge_ops "coin" only
+    remove_edge_prob: float = 0.1   # edge_ops "coin" only
+    # Edge operators. "coin" (Stage 0 behaviour): ≤ 1 add and ≤ 1 remove per generation,
+    # removal refuses edges that would strand a hidden endpoint. That turnover is fixed
+    # in absolute terms, so on a 1000s-of-edges genome structure barely moves, and the
+    # stranding guard (computed once) is stale when several edges go at once.
+    # "churn" (ported from ctrnn_lattice_evo): add Poisson(p·E) and remove Poisson(p·E)
+    # with E measured ONCE before either runs → E[ΔE] = 0 at every density (edge count
+    # is a driftless walk, so systematic change under a penalty is selection, not
+    # operator bias). No stranding guard; prune_isolated handles orphans.
+    edge_ops: str = "coin"          # coin | churn
+    edge_churn: float = 0.003       # churn: expected fraction of edges added (and removed) per gen
+    # Remove hidden neurons with no in- or no out-edge, iterated to a fixed point. Lossless
+    # for the phenotype: an ALIF neuron with no input never spikes (no bias current), and
+    # one with no output reaches nothing. Off = such neurons persist and can be rewired.
+    prune_isolated: bool = True
+    # Percentage-fitness penalties (ported):
+    #   f = f_raw · max(0, 1 − ramp·(edge_frac·C_edge/C0_edge + dist_frac·C_dist/C0_wiring
+    #                               + rate_frac·rate_hz/C0_rate))
+    # The clamp at 0 is load-bearing (ctrnn_lattice_evo): without it a penalty term > 1
+    # makes a BETTER network score MORE negative and selection runs backwards.
+    # f_raw must be ≥ 0 (true for every esp task).
     edge_frac: float = 0.0
     dist_frac: float = 0.0
-    C0_edge: float = 150.0
-    C0_wiring: float = 75.0
+    rate_frac: float = 0.0          # activity (spike-rate) cost — the act_frac analogue
+    # Reference costs. None = derived from the config: mean cost of 64 freshly
+    # initialised genomes (so frac reads "fitness surrendered at the starting size",
+    # comparable across network sizes). Numbers: Stage 0 values, kept for reproducibility.
+    C0_edge: float | None = 150.0
+    C0_wiring: float | None = 75.0
+    C0_rate: float = 10.0           # Hz (mean over active neurons, metric rate_hz)
     penalty_warmup_gens: int = 0
     penalty_cycle_gens: int = 0
     penalty_cycle_free_gens: int = 0
@@ -265,6 +289,28 @@ def check_dt(cfg: ExperimentConfig) -> None:
     al = cfg.alif
     if al.beta is not None and al.delta_theta is not None:
         raise ValueError("set alif.delta_theta or the legacy alif.beta, not both")
+    ec = cfg.evo
+    if ec.edge_ops not in ("coin", "churn"):
+        raise ValueError(f"evo.edge_ops must be coin|churn, got {ec.edge_ops!r}")
+    if not 0.0 <= ec.edge_churn <= 1.0:
+        raise ValueError(f"evo.edge_churn must be in [0, 1], got {ec.edge_churn}")
+    for name in ("edge_frac", "dist_frac", "rate_frac"):
+        if getattr(ec, name) < 0:
+            raise ValueError(f"evo.{name} = {getattr(ec, name)} < 0 would REWARD the cost")
+    for name in ("C0_edge", "C0_wiring", "C0_rate"):
+        v = getattr(ec, name)
+        if v is not None and v <= 0:
+            raise ValueError(f"evo.{name} must be > 0 (a denominator) or None (derived), got {v}")
+    if ec.penalty_warmup_gens < 0 or ec.penalty_cycle_gens < 0 or ec.penalty_cycle_free_gens < 0:
+        raise ValueError("evo penalty schedule lengths must be >= 0")
+    if (ec.penalty_cycle_gens > 0 or ec.penalty_cycle_free_gens > 0) and \
+            ec.penalty_cycle_free_gens >= ec.penalty_cycle_gens:
+        raise ValueError("evo.penalty_cycle_free_gens must be < penalty_cycle_gens — otherwise the "
+                         "penalty is never on and the run silently becomes an unpenalised baseline")
+    if ec.mutation_warmup_scale < 1.0:
+        raise ValueError("evo.mutation_warmup_scale < 1 would NARROW exploration during warm-up")
+    if not 1 <= ec.tournament_size <= ec.population_size:
+        raise ValueError(f"evo.tournament_size must be in [1, population_size={ec.population_size}]")
     if cfg.plasticity.bounds not in ("hard", "soft"):
         raise ValueError(f"plasticity.bounds must be hard|soft, got {cfg.plasticity.bounds!r}")
     if cfg.plasticity.soft_bound_factor <= 0:

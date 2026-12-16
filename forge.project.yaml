@@ -16,6 +16,15 @@ params:
   - {name: rule,          type: enum,  choices: [identity, three_factor, stdp, perturbation], default: identity}
   - {name: seed,          type: int,   default: 0}
   - {name: smoke-test,    type: bool,  default: false}
+  # evolution toggles (ported ctrnn_lattice_evo fixes) — empty = config value
+  - {name: edge-ops,      type: enum,  choices: ["", coin, churn], default: "", help: "evolve: edge mutation (churn = balanced Poisson(p·E) add/remove)"}
+  - {name: edge-churn,    type: str,   default: "", help: "evolve: churn rate p per generation (default 0.003)"}
+  - {name: prune-isolated, type: enum, choices: ["", "true", "false"], default: "", help: "evolve: prune hidden neurons with no in/out edge (default true)"}
+  - {name: edge-frac,     type: str,   default: "", help: "evolve: edge-count penalty fraction (pruning pressure)"}
+  - {name: dist-frac,     type: str,   default: "", help: "evolve: wiring-length penalty fraction"}
+  - {name: rate-frac,     type: str,   default: "", help: "evolve: spike-rate (activity) penalty fraction"}
+  - {name: penalty-warmup-gens, type: str, default: "", help: "evolve: ramp penalties in over this many gens"}
+  - {name: final-evals,   type: int,   default: 0, help: "evolve: re-evaluate best genome on N fresh lifetimes"}
   - {name: bounds,        type: enum,  choices: ["", hard, soft], default: "", help: "evolve/search: learning-update bounds (empty = config's, hard by default)"}
   # search mode (Stage 1 W5: no evolution, rule meta-param random search)
   - {name: rules,         type: str,   default: "identity,three_factor,perturbation", help: "search/benchmark: rules"}

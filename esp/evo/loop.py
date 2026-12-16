@@ -8,6 +8,9 @@ a lifetime.
 Kept from ctrnn_evo: tournament selection, elitism (1), percentage-fitness
 penalties (penalty = frac·f_raw·C/C0), penalty warm-up ramp, cyclic penalty
 loosening, mutation-sigma warm-up, resumable state snapshots, early-stop helpers.
+From ctrnn_lattice_evo: the max(0, ·) clamp on the penalty multiplier, schedule
+validation, balanced edge churn (evo.edge_ops: churn), size-relative reference
+costs (C0 = None), and an activity cost (rate_frac, the act_frac analogue).
 """
 
 from __future__ import annotations
@@ -61,15 +64,44 @@ def mutation_scale(gen, ec):
     return 1.0
 
 
-def adjusted_fitness(f_raw, pop: Genome, cfg: ExperimentConfig, gen: int):
+_REF_CACHE: dict = {}
+
+
+def reference_costs(cfg: ExperimentConfig) -> tuple[float, float]:
+    """(C0_edge, C0_wiring): the configured numbers, or — where None — the mean cost of
+    64 freshly initialised genomes (fixed key: a function of the config alone, so a
+    resumed run gets the same denominators)."""
+    ec = cfg.evo
+    if ec.C0_edge is not None and ec.C0_wiring is not None:
+        return ec.C0_edge, ec.C0_wiring
+    if cfg not in _REF_CACHE:
+        pop = jax.vmap(lambda k: random_genome(k, cfg))(jax.random.split(jax.random.PRNGKey(0), 64))
+        e = float(jnp.mean(jax.vmap(lambda g: edge_count_cost(g, cfg))(pop)))
+        d = float(jnp.mean(jax.vmap(lambda g: dist_cost(g, cfg))(pop)))
+        _REF_CACHE[cfg] = (max(e, 1.0), max(d, 1e-6))
+    e, d = _REF_CACHE[cfg]
+    return (ec.C0_edge if ec.C0_edge is not None else e,
+            ec.C0_wiring if ec.C0_wiring is not None else d)
+
+
+def adjusted_fitness(f_raw, pop: Genome, cfg: ExperimentConfig, gen: int, metrics=None):
+    """f = f_raw · max(0, 1 − ramp·penalty). The clamp is load-bearing: without it a
+    penalty > 1 maps a better network to a more negative score (selection reversed)."""
     ec = cfg.evo
     ramp = _warmup_ramp(gen, ec) * _cycle_ramp(gen, ec)
-    if ramp == 0.0 or (ec.edge_frac == 0.0 and ec.dist_frac == 0.0):
+    if ramp == 0.0 or (ec.edge_frac == 0.0 and ec.dist_frac == 0.0 and ec.rate_frac == 0.0):
         return f_raw
-    c_edge = jax.vmap(lambda g: edge_count_cost(g, cfg))(pop)
-    c_dist = jax.vmap(lambda g: dist_cost(g, cfg))(pop)
-    pen = ec.edge_frac * c_edge / ec.C0_edge + ec.dist_frac * c_dist / ec.C0_wiring
-    return f_raw * (1.0 - ramp * pen)
+    C0_edge, C0_wiring = reference_costs(cfg)
+    pen = jnp.zeros_like(f_raw)
+    if ec.edge_frac:
+        pen = pen + ec.edge_frac * jax.vmap(lambda g: edge_count_cost(g, cfg))(pop) / C0_edge
+    if ec.dist_frac:
+        pen = pen + ec.dist_frac * jax.vmap(lambda g: dist_cost(g, cfg))(pop) / C0_wiring
+    if ec.rate_frac:
+        if metrics is None or "rate_hz" not in metrics:
+            raise ValueError("evo.rate_frac > 0 needs the evaluator's rate_hz metric")
+        pen = pen + ec.rate_frac * metrics["rate_hz"] / ec.C0_rate
+    return f_raw * jnp.maximum(0.0, 1.0 - ramp * pen)
 
 
 # ── selection / reproduction ─────────────────────────────────────────────────
@@ -157,7 +189,7 @@ def run_evolution(
         key, k_init, k_eval = jax.random.split(key, 3)
         pop = init_population(k_init, cfg)
         f_raw, metrics = evaluate(pop, k_eval)
-        fitness = adjusted_fitness(f_raw, pop, cfg, 0)
+        fitness = adjusted_fitness(f_raw, pop, cfg, 0, metrics)
 
     if state_checkpoint_dir is not None:
         Path(state_checkpoint_dir).mkdir(parents=True, exist_ok=True)
@@ -175,7 +207,7 @@ def run_evolution(
         key, k_step, k_eval = jax.random.split(key, 3)
         pop = evolve_step(k_step, pop, fitness, mutation_scale(gen, cfg.evo))
         f_raw, metrics = evaluate(pop, k_eval)
-        fitness = adjusted_fitness(f_raw, pop, cfg, gen + 1)
+        fitness = adjusted_fitness(f_raw, pop, cfg, gen + 1, metrics)
 
         nxt = gen + 1
         if state_checkpoint_dir is not None and nxt % state_checkpoint_every == 0:

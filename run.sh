@@ -49,7 +49,8 @@ mode = os.environ["MODE"]
 # belonging to the other mode are dropped here rather than crashing argparse.
 ACCEPTS = {
     "evolve": {"n-replicates", "seed", "pop-size", "n-generations", "n-evals", "rule",
-               "horizon", "checkpoint-every", "early-stop-window", "resume", "smoke-test", "quiet"},
+               "horizon", "checkpoint-every", "early-stop-window", "resume", "smoke-test", "quiet",
+               "final-evals"},
     "search": {"rules", "delays", "fixed-delay", "n-samples", "n-tune-seeds", "n-test-seeds",
                "max-batch", "seed", "smoke-test"},
     "benchmark": {"hidden", "pop", "rules", "unroll", "noise", "forgetting", "forget-target", "noise-dist", "n-evals", "repeats", "allow-cpu"},
@@ -58,9 +59,15 @@ ACCEPTS = {
 default_cfg = "configs/stage1_evidence.yaml" if mode == "search" else "configs/stage0_reflex.yaml"
 out = ["--config", params.pop("config", "") or default_cfg]
 sets = shlex.split(params.pop("set", ""))
-bounds = str(params.pop("bounds", "") or "").strip()
-if bounds and mode in ("evolve", "search"):
-    sets.append(f"plasticity.bounds={bounds}")   # hard | soft learning-update bounds
+# Form toggles that are config keys, not script flags (empty = keep the config's value).
+TOGGLES = {"bounds": "plasticity.bounds", "edge-ops": "evo.edge_ops",
+           "edge-churn": "evo.edge_churn", "prune-isolated": "evo.prune_isolated",
+           "edge-frac": "evo.edge_frac", "dist-frac": "evo.dist_frac", "rate-frac": "evo.rate_frac",
+           "penalty-warmup-gens": "evo.penalty_warmup_gens"}
+for name, key in TOGGLES.items():
+    v = str(params.pop(name, "") or "").strip()
+    if v and mode in ("evolve", "search"):
+        sets.append(f"{key}={v.lower() if v.lower() in ('true', 'false') else v}")
 if mode in ("evolve", "search"):
     for kv in sets:
         out += ["--set", kv]

@@ -113,6 +113,33 @@ def remove_edge(key, g: Genome, cfg: ExperimentConfig) -> Genome:
     return g._replace(edge_mask=jnp.where(ok, em, g.edge_mask))
 
 
+def _pick_n(key, eligible, n):
+    """n positions chosen uniformly without replacement from `eligible` (n may be
+    traced: rank on noise, keep the top n; never returns an ineligible position)."""
+    noise = jnp.where(eligible, jax.random.uniform(key, eligible.shape), -1.0)
+    order = jnp.argsort(-noise.ravel())
+    take = jnp.arange(order.shape[0]) < n
+    chosen = jnp.zeros(order.shape, bool).at[order].set(take)
+    return chosen.reshape(eligible.shape) & eligible
+
+
+def churn_edges(key, g: Genome, cfg: ExperimentConfig, p: float) -> Genome:
+    """Balanced structural churn (ctrnn_lattice_evo): add Poisson(p·E) edges at empty
+    active slots and remove Poisson(p·E) present edges, with E = connected-edge count
+    measured once beforehand, so E[ΔE] = 0 at any density. New weights strictly
+    positive (a zero-weight edge is invisible to selection). New edges keep the slot's
+    existing plastic flag, as add_edge does."""
+    k_na, k_nr, k_pa, k_pr, k_w = jax.random.split(key, 5)
+    conn = connected(g, cfg)
+    E = jnp.sum(conn).astype(jnp.float32)
+    not_self = ~jnp.eye(cfg.n_pre, cfg.n_neurons, k=-cfg.n_in, dtype=bool)
+    empty = pre_active(g, cfg)[:, None] & g.active[None, :] & ~g.edge_mask & not_self
+    add = _pick_n(k_pa, empty, jax.random.poisson(k_na, p * E))
+    rem = _pick_n(k_pr, conn, jax.random.poisson(k_nr, p * E))
+    w_new = jnp.abs(jax.random.normal(k_w, g.w.shape)) * cfg.genome.w_init_std + 0.01
+    return g._replace(edge_mask=(g.edge_mask | add) & ~rem, w=jnp.where(add, w_new, g.w))
+
+
 # ── combined operator ────────────────────────────────────────────────────────
 
 def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> Genome:
@@ -126,12 +153,13 @@ def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> G
     g = type_flip(k[3], g, cfg, ec.type_flip_prob)
     g = plastic_flip(k[4], g, ec.plastic_flip_prob)
 
-    ops = [
-        (ec.add_node_prob, add_node), (ec.remove_node_prob, remove_node),
-        (ec.add_edge_prob, add_edge), (ec.remove_edge_prob, remove_edge),
-    ]
+    ops = [(ec.add_node_prob, add_node), (ec.remove_node_prob, remove_node)]
+    if ec.edge_ops == "coin":
+        ops += [(ec.add_edge_prob, add_edge), (ec.remove_edge_prob, remove_edge)]
     for i, (p, op) in enumerate(ops):
         do = jax.random.uniform(k[5 + i]) < p
         g = jax.lax.cond(do, lambda g_, kk=k[9 + i], op=op: op(kk, g_, cfg), lambda g_: g_, g)
+    if ec.edge_ops == "churn":
+        g = churn_edges(k[13], g, cfg, ec.edge_churn)
 
-    return prune_isolated(g, cfg)
+    return prune_isolated(g, cfg) if ec.prune_isolated else g

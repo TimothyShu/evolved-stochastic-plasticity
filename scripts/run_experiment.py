@@ -28,7 +28,7 @@ from esp.evo import run_evolution  # noqa: E402
 from esp.evo.loop import convergence_stop  # noqa: E402
 from esp.infra.logger import latest_state_checkpoint, make_logger, make_run_dir, save_config  # noqa: E402
 from esp.infra.notify import ntfy  # noqa: E402
-from esp.rollout import make_population_eval  # noqa: E402
+from esp.rollout import make_population_eval, rollout  # noqa: E402
 
 SHORTCUTS = {  # flag -> dotted config key
     "pop_size": "evo.population_size",
@@ -54,6 +54,9 @@ def parse_args():
     p.add_argument("--resume", action="store_true", help="resume each replicate from its latest state")
     p.add_argument("--smoke-test", action="store_true", help="tiny run: 1 rep × 3 gens × pop 16")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--final-evals", type=int, default=0,
+                   help="re-evaluate the final best genome on this many FRESH lifetimes (raw, unpenalised fitness) "
+                        "(max fitness is the max of noisy estimates — biased upward)")
     return p.parse_args()
 
 
@@ -95,10 +98,16 @@ def main():
             state_checkpoint_every=a.checkpoint_every,
         )
         elapsed = time.time() - t0
+        reeval = {}
+        if a.final_evals > 0:
+            ks = jax.random.split(jax.random.fold_in(key, 0x5EED), a.final_evals)
+            f = jax.device_get(jax.jit(jax.vmap(lambda k: rollout(best, k, cfg)[0]))(ks))
+            reeval = {"best_reeval_fitness": float(f.mean()), "best_reeval_sd": float(f.std()),
+                      "best_reeval_n": a.final_evals}
         r = {
             "condition": cfg.plasticity.rule, "replicate": rep, "run_dir": str(run_dir),
             "final_max_fitness": float(fitness.max()), "generations_run": len(hist),
-            "best_n_active": int(best.active.sum()), "elapsed_s": round(elapsed, 1),
+            "best_n_active": int(best.active.sum()), "elapsed_s": round(elapsed, 1), **reeval,
         }
         results.append(r)
         print(json.dumps(r))
