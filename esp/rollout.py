@@ -100,6 +100,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         H = cfg.genome.n_hidden_max
         ph = ph._replace(w0=ph.w0.at[cfg.n_in:cfg.n_in + H, H - cfg.n_neurons:].set(readout_w))
 
+    # soft-bound ceiling per synapse (unused under hard bounds); B > 0 off-edge too
+    B = (plasticity.soft_bound(ph.w_std, cfg) if cfg.plasticity.bounds == "soft" else None)
+
     def substep(c: Carry, _):
         k_next, k_enc, k_noise = jax.random.split(c.key, 3)
         x = io.encode(k_enc, c.obs, c.reward, cfg)
@@ -112,7 +115,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if substep_learns:
             noise = noise_mod.sample(k_noise, c.w.shape, pc.noise_dist) if noisy else None
             traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg)
-            w = plasticity.apply(c.w, dw, ph.plastic_mask, cfg)
+            w = plasticity.apply(c.w, dw, ph.plastic_mask, cfg, B)
         else:
             traces, w = c.traces, c.w
 

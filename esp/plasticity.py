@@ -137,8 +137,24 @@ def update(
     return traces, dw
 
 
-def apply(w: jnp.ndarray, dw: jnp.ndarray, plastic_mask: jnp.ndarray, cfg: ExperimentConfig) -> jnp.ndarray:
-    """Firewall: only plastic_mask entries can change; result clipped to [0, w_max]."""
+def soft_bound(w_std: jnp.ndarray, cfg: ExperimentConfig) -> jnp.ndarray:
+    """Per-synapse soft-bound ceiling B = min(factor·√(2/π)·w_std, w_max) (B/2 = birth mean
+    when factor = 2)."""
+    pc = cfg.plasticity
+    B = jnp.minimum(pc.soft_bound_factor * math.sqrt(2.0 / math.pi) * w_std, pc.w_max)
+    return jnp.maximum(B, 1e-12)   # off-edge w_std = 0: keep the division finite
+
+
+def apply(w: jnp.ndarray, dw: jnp.ndarray, plastic_mask: jnp.ndarray, cfg: ExperimentConfig,
+          B: jnp.ndarray | None = None) -> jnp.ndarray:
+    """Firewall: only plastic_mask entries can change; result clipped to [0, w_max].
+
+    bounds "soft" (B required, see soft_bound): Δw ← Δw·(B − w)⁺/B if Δw > 0, Δw·w/B if
+    Δw < 0. Depression shrinks w geometrically (never below 0 for |Δw| ≤ B), so nothing
+    is truncated; a synapse born above B can only depress until it is back in [0, B].
+    E[Δw_eff] = 0 at w* = B·E[Δw⁺]/(E[Δw⁺] + E[Δw⁻]) = B/2 whenever E[Δw] = 0."""
+    if cfg.plasticity.bounds == "soft":
+        dw = jnp.where(dw > 0, dw * jnp.maximum(B - w, 0.0), dw * w) / B
     w_new = jnp.clip(w + dw, 0.0, cfg.plasticity.w_max)
     return jnp.where(plastic_mask, w_new, w)
 

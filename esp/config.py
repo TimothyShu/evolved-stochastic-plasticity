@@ -57,6 +57,14 @@ class IOConfig:
 class PlasticityConfig:
     rule: str = "identity"      # identity | three_factor | stdp (pure) | perturbation (noise-credit)
     w_max: float = 2.0          # weight-magnitude ceiling (units of v_th jump per spike)
+    # Learning-update bounds. hard: w <- clip(w + Δw, 0, w_max). With Dale-signed (≥ 0)
+    # weights and zero-mean Δw this ratchets upward whenever w ≲ sd(Δw) (truncated
+    # depression; confirmed 17 Dec). soft: depression ∝ w/B, potentiation ∝ (B − w)/B, so
+    # the floor is never hit and zero-mean updates revert to B/2 (= the birth mean).
+    # B_ij = min(soft_bound_factor·√(2/π)·w_std_ij, w_max); √(2/π)·w_std = birth mean.
+    # Applies to learning updates only (forgetting keeps its own reflected walk).
+    bounds: str = "hard"        # hard | soft
+    soft_bound_factor: float = 2.0
     noise_sigma: float = 0.0    # std of additive weight noise per √ms (0 => no noise drawn)
     # Forgetting (decay to the newborn state). When on, each plastic weight follows a
     # reflected AR(1)/OU process  w <- |a·w + b·ξ|,  a = exp(-Δ/τ_prior)  (τ_prior evolved),
@@ -257,6 +265,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
     al = cfg.alif
     if al.beta is not None and al.delta_theta is not None:
         raise ValueError("set alif.delta_theta or the legacy alif.beta, not both")
+    if cfg.plasticity.bounds not in ("hard", "soft"):
+        raise ValueError(f"plasticity.bounds must be hard|soft, got {cfg.plasticity.bounds!r}")
+    if cfg.plasticity.soft_bound_factor <= 0:
+        raise ValueError("plasticity.soft_bound_factor must be > 0")
     if cfg.io.out_pool < 1 or cfg.genome.n_out % cfg.io.out_pool:
         raise ValueError(f"genome.n_out={cfg.genome.n_out} must be a multiple of io.out_pool={cfg.io.out_pool}")
     if (al.delta_theta or 0.0) < 0 or (al.beta or 0.0) < 0:

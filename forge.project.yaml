@@ -16,6 +16,7 @@ params:
   - {name: rule,          type: enum,  choices: [identity, three_factor, stdp, perturbation], default: identity}
   - {name: seed,          type: int,   default: 0}
   - {name: smoke-test,    type: bool,  default: false}
+  - {name: bounds,        type: enum,  choices: ["", hard, soft], default: "", help: "evolve/search: learning-update bounds (empty = config's, hard by default)"}
   # search mode (Stage 1 W5: no evolution, rule meta-param random search)
   - {name: rules,         type: str,   default: "identity,three_factor,perturbation", help: "search/benchmark: rules"}
   - {name: delays,        type: str,   default: "250,500,1000,2000,4000", help: "search: delays (ms)"}

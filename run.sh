@@ -58,6 +58,9 @@ ACCEPTS = {
 default_cfg = "configs/stage1_evidence.yaml" if mode == "search" else "configs/stage0_reflex.yaml"
 out = ["--config", params.pop("config", "") or default_cfg]
 sets = shlex.split(params.pop("set", ""))
+bounds = str(params.pop("bounds", "") or "").strip()
+if bounds and mode in ("evolve", "search"):
+    sets.append(f"plasticity.bounds={bounds}")   # hard | soft learning-update bounds
 if mode in ("evolve", "search"):
     for kv in sets:
         out += ["--set", kv]
