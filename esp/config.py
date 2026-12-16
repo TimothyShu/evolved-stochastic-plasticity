@@ -49,6 +49,8 @@ class IOConfig:
     r_max: float = 100.0        # max input rate (Hz)
     tau_readout: float = 20.0   # output trace filter (ms)
     n_reward_channels: int = 0  # grounding inputs (reward/interoceptive); frozen by plastic_mask
+    out_pool: int = 1           # output neurons per action: action a = outputs [a·pool, (a+1)·pool);
+                                # decoders sum each pool (population vote). 1 = one neuron/action.
 
 
 @dataclass(frozen=True)
@@ -201,6 +203,11 @@ class ExperimentConfig:
         return self.genome.n_hidden_max + self.genome.n_out
 
     @property
+    def n_actions(self) -> int:
+        """Actions = output pools (genome.n_out / io.out_pool)."""
+        return self.genome.n_out // self.io.out_pool
+
+    @property
     def n_obs(self) -> int:
         """Observation channels: the task's own count if it defines obs_dim, else n_cues."""
         from . import tasks   # lazy: tasks imports config
@@ -247,6 +254,8 @@ def check_dt(cfg: ExperimentConfig) -> None:
     al = cfg.alif
     if al.beta is not None and al.delta_theta is not None:
         raise ValueError("set alif.delta_theta or the legacy alif.beta, not both")
+    if cfg.io.out_pool < 1 or cfg.genome.n_out % cfg.io.out_pool:
+        raise ValueError(f"genome.n_out={cfg.genome.n_out} must be a multiple of io.out_pool={cfg.io.out_pool}")
     if (al.delta_theta or 0.0) < 0 or (al.beta or 0.0) < 0:
         raise ValueError("adaptation strength must be >= 0")
     pc = cfg.plasticity

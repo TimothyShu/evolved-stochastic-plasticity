@@ -40,10 +40,19 @@ def update_readout(trace: jnp.ndarray, out_spikes: jnp.ndarray, cfg: ExperimentC
     return d * trace + (1.0 - d) * out_spikes
 
 
+def pool(x: jnp.ndarray, cfg: ExperimentConfig) -> jnp.ndarray:
+    """[n_out] per-output-neuron values -> [n_actions] pool sums (identity when out_pool=1)."""
+    if cfg.io.out_pool == 1:
+        return x
+    return x.reshape(cfg.n_actions, cfg.io.out_pool).sum(-1)
+
+
 def decode(trace: jnp.ndarray, cfg: ExperimentConfig, step_counts: jnp.ndarray | None = None):
-    """argmax: discrete action in {-1, 0, ..., n_out-1}; -1 = silent outputs.
-    counts: the output spike counts of this env step ([n_out]); the task integrates them."""
+    """argmax: discrete action in {-1, 0, ..., n_actions-1}; -1 = silent outputs.
+    counts: the pooled output spike counts of this env step ([n_actions]); the task
+    integrates them."""
     if cfg.io.decoder == "counts":
-        return step_counts
+        return pool(step_counts, cfg)
+    trace = pool(trace, cfg)
     silent = jnp.max(trace) <= 1e-6
     return jnp.where(silent, -1, jnp.argmax(trace)).astype(jnp.int32)

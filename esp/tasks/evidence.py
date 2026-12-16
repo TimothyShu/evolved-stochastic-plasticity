@@ -74,7 +74,7 @@ class EvidenceState(NamedTuple):
     t: jnp.ndarray            # env step within the trial
     sides: jnp.ndarray        # [n_cues] int32, 0 = L, 1 = R
     target: jnp.ndarray       # int32 majority side
-    counts: jnp.ndarray       # [n_out] output spikes summed over the GO window so far
+    counts: jnp.ndarray       # [n_actions] pooled output spikes summed over the GO window so far
     last_end: jnp.ndarray     # bool: the step just taken was the decision
     last_correct: jnp.ndarray
     n_decisions: jnp.ndarray  # int32
@@ -110,14 +110,14 @@ def reset(key: jax.Array, cfg: ExperimentConfig):
     tm = timing(cfg)
     sides, target, key = _new_trial(key, cfg)
     z = jnp.zeros((), jnp.int32)
-    s = EvidenceState(z, sides, target, jnp.zeros(cfg.genome.n_out, jnp.float32),
+    s = EvidenceState(z, sides, target, jnp.zeros(cfg.n_actions, jnp.float32),
                       jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z,
                       jnp.zeros((), jnp.float32), key)
     return s, _obs(s, tm, cfg)
 
 
 def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
-    """action: [n_out] output spike counts during this env step (io.decoder = "counts")."""
+    """action: [n_actions] pooled output spike counts this env step (io.decoder = "counts")."""
     tm = timing(cfg)
     in_go = (s.t >= tm.go_start) & (s.t <= tm.go_end)
     counts = jnp.where(in_go, s.counts + action, s.counts)

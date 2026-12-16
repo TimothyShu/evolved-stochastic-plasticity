@@ -87,26 +87,31 @@ def build_genome(key: jax.Array, cfg: ExperimentConfig, rule: jnp.ndarray | None
                   edge_mask=edges, plastic=plastic, w=jnp.zeros((n_pre, N)), rule=rule)
 
 
+def out_action(cfg: ExperimentConfig) -> jnp.ndarray:
+    """[N] action (pool) index of each neuron; −1 for hidden."""
+    k = jnp.arange(cfg.n_neurons) - cfg.genome.n_hidden_max
+    return jnp.where(k >= 0, k // cfg.io.out_pool, -1)
+
+
 def go_block(cfg: ExperimentConfig) -> jnp.ndarray:
-    """[n_pre, N] GO input → output scaffold edges (split: channel i → output i mod n_out)."""
+    """[n_pre, N] GO input → output scaffold edges. Split: GO channel j (j-th GO input
+    neuron) drives only the neurons of pool j mod n_actions."""
     _, _, _, out_col = _blocks(cfg)
-    blk = _go_rows(cfg)[:, None] & out_col[None, :]
+    go_rows = _go_rows(cfg)
+    blk = go_rows[:, None] & out_col[None, :]
     if cfg.genome.design_go_split:
-        n_out = cfg.genome.n_out
-        ch = jnp.arange(cfg.n_pre) % n_out
-        col = jnp.arange(cfg.n_neurons) - (cfg.n_neurons - n_out)
-        blk = blk & (ch[:, None] == col[None, :])
+        j = jnp.cumsum(go_rows) - 1          # index among GO input neurons
+        blk = blk & ((j % cfg.n_actions)[:, None] == out_action(cfg)[None, :])
     return blk
 
 
 def _wta_block(cfg: ExperimentConfig) -> jnp.ndarray:
-    """[n_pre, N] output → other-output edges (empty when design_wta == 0)."""
+    """[n_pre, N] output → outputs of OTHER pools (empty when design_wta == 0)."""
     if cfg.genome.design_wta <= 0:
         return jnp.zeros((cfg.n_pre, cfg.n_neurons), bool)
-    _, hid_row, hid_col, out_col = _blocks(cfg)
-    out_row = jnp.concatenate([jnp.zeros(cfg.n_in, bool), ~hid_col])
-    no_self = ~jnp.eye(cfg.n_pre, cfg.n_neurons, k=-cfg.n_in, dtype=bool)
-    return out_row[:, None] & out_col[None, :] & no_self
+    pre_act = jnp.concatenate([jnp.full(cfg.n_in, -1), out_action(cfg)])
+    post_act = out_action(cfg)
+    return (pre_act[:, None] >= 0) & (post_act[None, :] >= 0) & (pre_act[:, None] != post_act[None, :])
 
 
 def delta_theta(cfg: ExperimentConfig) -> jnp.ndarray:
