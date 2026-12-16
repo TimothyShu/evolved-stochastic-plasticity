@@ -132,6 +132,8 @@ def weight_std(genome: Genome, cfg: ExperimentConfig) -> jnp.ndarray:
     scale = jnp.where(hid_row[:, None] & hid_col[None, :], gc.design_scale_rec, scale)
     scale = jnp.where(hid_row[:, None] & out_col[None, :], gc.design_scale_out, scale)
     scale = jnp.where(go, gc.design_scale_go, scale)
+    if gc.design_scale_go_hid is not None:   # GO input → hidden, separately from other inputs
+        scale = jnp.where(_go_rows(cfg)[:, None] & hid_col[None, :], gc.design_scale_go_hid, scale)
     inh_row = jnp.concatenate([jnp.zeros(cfg.n_in, bool), genome.inhib])
     scale = scale * jnp.where(inh_row, gc.design_inh_gain, 1.0)[:, None]
     scale = jnp.where(_wta_block(cfg), gc.design_wta, scale)

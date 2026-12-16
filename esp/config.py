@@ -116,6 +116,9 @@ class GenomeConfig:
     # gets PRIVATE Poisson drive — independent noise makes the initial choice stochastic
     # (≈50/50 exploration) instead of a deterministic function of shared input.
     design_go_split: bool = False
+    # GO input → hidden scale (None = design_scale_in). GO drives the whole hidden layer
+    # to ~90 Hz, so the adaptation memory is a ~1–2% modulation of the GO response.
+    design_scale_go_hid: float | None = None
     n_hidden_max: int = 64          # hidden slots (padded)
     n_out: int = 2                  # output neurons (last slots)
     init_hidden_active: int = 32
