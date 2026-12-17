@@ -130,3 +130,31 @@ def test_rollout_smoke(ecfg):
     resp = 1.0 - float(m["frac_silent_decisions"])
     if resp > 0:                                   # accuracy = acc_responded × responded fraction
         assert abs(float(m["accuracy"]) - float(m["acc_responded"]) * resp) < 1e-5
+
+
+def test_random_mapping_flips_reward_per_lifetime():
+    """Validity control: with random_mapping the rewarded action is target XOR flip,
+    flip drawn once per lifetime (≈ half of lifetimes), trial stream unchanged."""
+    import jax
+    import numpy as np
+    from esp.config import load_config
+    from esp.tasks import evidence as ev
+    base = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 1})
+    on = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 1, "task.random_mapping": True})
+    flips = []
+    for i in range(200):
+        k = jax.random.PRNGKey(i)
+        s0, _ = ev.reset(k, base)
+        s1, _ = ev.reset(k, on)
+        assert int(s0.flip) == 0 and int(s1.target) == int(s0.target)
+        assert np.array_equal(np.asarray(s0.sides), np.asarray(s1.sides))
+        flips.append(int(s1.flip))
+    assert 70 < sum(flips) < 130
+    # the rewarded action is the flipped one
+    k = next(jax.random.PRNGKey(i) for i in range(200) if flips[i] == 1)
+    s, _ = ev.reset(k, on)
+    tm = ev.timing(on)
+    s = s._replace(t=jax.numpy.asarray(tm.go_end, jax.numpy.int32))
+    act = np.zeros(on.n_actions, np.float32); act[1 - int(s.target)] = 3.0
+    _, _, r, _ = ev.step(s, jax.numpy.asarray(act), on)
+    assert float(r) == 1.0

@@ -157,7 +157,8 @@ def decode_rule(rule: jnp.ndarray, cfg: ExperimentConfig) -> RuleParams:
     tau_pre = jnp.maximum(_log_interp(u[0], *gc.tau_trace_range), floor)
     tau_post = jnp.maximum(_log_interp(u[1], *gc.tau_trace_range), floor)
     tau_elig = jnp.maximum(_log_interp(u[2], *gc.tau_elig_range), floor)
-    eta = gc.eta_range[0] + u[3] * (gc.eta_range[1] - gc.eta_range[0])
+    eta = (_log_interp(u[3], *gc.eta_range) if gc.eta_scale == "log"
+           else gc.eta_range[0] + u[3] * (gc.eta_range[1] - gc.eta_range[0]))
     a_minus = 2.0 * u[4]
     tau_prior = jnp.maximum(_log_interp(u[5], *gc.tau_prior_range), floor)
     return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior)

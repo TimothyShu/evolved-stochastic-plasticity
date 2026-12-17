@@ -82,6 +82,7 @@ class EvidenceState(NamedTuple):
     n_correct: jnp.ndarray    # int32
     go_spikes: jnp.ndarray    # float: output spikes summed over all GO windows
     key: jax.Array
+    flip: jnp.ndarray         # int32 per-LIFETIME mapping: rewarded action = target XOR flip
 
 
 def _new_trial(key, cfg):
@@ -110,9 +111,14 @@ def reset(key: jax.Array, cfg: ExperimentConfig):
     tm = timing(cfg)
     sides, target, key = _new_trial(key, cfg)
     z = jnp.zeros((), jnp.int32)
+    # Validity control (Stage 2): with task.random_mapping the cue→action mapping is drawn
+    # once per lifetime, so no inherited structure can beat chance — only within-lifetime
+    # learning can. Drawn from a fold of the reset key: the trial stream is unchanged.
+    flip = (jax.random.bernoulli(jax.random.fold_in(key, 0x4D4150), 0.5).astype(jnp.int32)
+            if cfg.task.random_mapping else z)
     s = EvidenceState(z, sides, target, jnp.zeros(cfg.n_actions, jnp.float32),
                       jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z,
-                      jnp.zeros((), jnp.float32), key)
+                      jnp.zeros((), jnp.float32), key, flip)
     return s, _obs(s, tm, cfg)
 
 
@@ -122,7 +128,8 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
     in_go = (s.t >= tm.go_start) & (s.t <= tm.go_end)
     counts = jnp.where(in_go, s.counts + action, s.counts)
     decide = s.t == tm.go_end
-    choice_ok = (counts[s.target] > counts[1 - s.target])          # strict: ties are wrong
+    want = s.target ^ s.flip                                        # rewarded action this lifetime
+    choice_ok = (counts[want] > counts[1 - want])                   # strict: ties are wrong
     correct = decide & choice_ok
     reward = correct.astype(jnp.float32)
     silent = decide & (jnp.sum(counts) == 0)
@@ -142,6 +149,7 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
         n_correct=s.n_correct + correct.astype(jnp.int32),
         go_spikes=s.go_spikes + jnp.where(decide, jnp.sum(counts), 0.0),
         key=jnp.where(wrap, key_n, s.key),
+        flip=s.flip,
     )
     return s2, _obs(s2, tm, cfg), reward, jnp.zeros((), bool)
 
