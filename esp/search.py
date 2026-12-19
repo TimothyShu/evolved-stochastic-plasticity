@@ -36,7 +36,8 @@ SPACES: dict[str, dict[str, tuple[float, float]]] = {
         "tau_pre": (10.0, 200.0),
         "tau_post": (10.0, 200.0),
         "tau_elig": (50.0, 10000.0),
-        "eta": (1e-4, 1e-1),
+        "eta": (1e-5, 1e-1),            # 19 Dec: lower edge 1e-4 → 1e-5, matching the evolved
+                                        # arm's log-η gene (soft bounds need η ≪ B)
         "a_minus": (0.25, 2.0),
         "baseline_trials": (2.0, 50.0),
     },
