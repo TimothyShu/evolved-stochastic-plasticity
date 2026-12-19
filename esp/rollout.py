@@ -179,7 +179,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if perturb:
             # δ_k credits only kicks that shaped step k's behaviour (applied before it);
             # the new kick is drawn after, so it is first credited by δ_{k+1}.
-            c = c._replace(w=plasticity.credit_noise(c.w, c.traces.elig, m, ph.plastic_mask, ph.rp, cfg))
+            c = c._replace(w=plasticity.credit_noise(c.w, c.traces.elig, m, ph.plastic_mask, ph.rp, cfg, B))
             c = forget_step(c)
         if not record:
             return c, None

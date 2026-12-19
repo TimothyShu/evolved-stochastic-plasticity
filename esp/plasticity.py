@@ -154,6 +154,8 @@ def apply(w: jnp.ndarray, dw: jnp.ndarray, plastic_mask: jnp.ndarray, cfg: Exper
     is truncated; a synapse born above B can only depress until it is back in [0, B].
     E[Δw_eff] = 0 at w* = B·E[Δw⁺]/(E[Δw⁺] + E[Δw⁻]) = B/2 whenever E[Δw] = 0."""
     if cfg.plasticity.bounds == "soft":
+        if B is None:
+            raise ValueError("bounds 'soft' needs the per-synapse ceiling B (plasticity.soft_bound)")
         dw = jnp.where(dw > 0, dw * jnp.maximum(B - w, 0.0), dw * w) / B
     w_new = jnp.clip(w + dw, 0.0, cfg.plasticity.w_max)
     return jnp.where(plastic_mask, w_new, w)
@@ -230,9 +232,10 @@ def noise_trace_decay(rp: RuleParams, interval: float) -> jnp.ndarray:
     return jnp.exp(-interval / jnp.maximum(rp.tau_elig, 10.0 * interval))
 
 
-def credit_noise(w, noise_trace, modulator, plastic_mask, rp: RuleParams, cfg: ExperimentConfig):
+def credit_noise(w, noise_trace, modulator, plastic_mask, rp: RuleParams, cfg: ExperimentConfig,
+                 B=None):
     """w += η·δ·n on plastic synapses (clipped to [0, w_max])."""
-    return apply(w, rp.eta * modulator * noise_trace, plastic_mask, cfg)
+    return apply(w, rp.eta * modulator * noise_trace, plastic_mask, cfg, B)
 
 
 def update_noise_trace(noise_trace, kick, rp: RuleParams, interval: float):

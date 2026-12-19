@@ -79,3 +79,16 @@ def test_lifetime_soft_finite_and_bounded():
     B = np.asarray(plasticity.soft_bound(ph.w_std, cfg))
     moved = np.asarray(ph.plastic_mask) & (np.asarray(ph.w0) <= B)
     assert np.all(w[moved] <= B[moved] + 1e-6)
+
+
+def test_lifetime_soft_every_rule():
+    """Every write path (incl. the perturbation credit step) must get B — regression
+    for the 18 Dec forge failure (credit_noise called apply without B)."""
+    for rule, extra in [("three_factor", {}), ("stdp", {}),
+                        ("perturbation", {"plasticity.forgetting": True, "plasticity.noise_mode": "matched"})]:
+        cfg = replace(SOFT, **{"plasticity.rule": rule, "task.n_trials": 2, "task.delay_ms": 250,
+                               "task.criterion_window": 1, "task.final_window": 1,
+                               "genome.decoder": "designed", **extra})
+        g = dsg.build_genome(jax.random.PRNGKey(0), cfg, rule=jnp.full(6, 0.9))
+        _, m, (ph, c) = lifetime(g, jax.random.PRNGKey(1), cfg)
+        assert np.all(np.isfinite(np.asarray(c.w))), rule
