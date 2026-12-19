@@ -58,13 +58,14 @@ def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
 
 
 def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool = False,
-             rp=None, baseline_decay=None, readout_w=None):
+             rp=None, baseline_decay=None, readout_w=None, delta_theta=None):
     """rollout plus (phenotype, final carry) — for analysis and tests.
 
     rp (RuleParams, physical units) replaces the genome's decoded rule params, and
     baseline_decay (scalar, trial tasks) the per-trial r̄ EMA factor — both may be
     traced, for the no-evolution meta-parameter search (esp/search.py).
     readout_w ([H, n_out], diagnostics) replaces the initial hidden → output weights.
+    delta_theta ([N], diagnostics) replaces the per-neuron adaptation jump.
 
     record=True also returns a per-env-step trace dict (diagnostics; costs memory):
       start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
@@ -96,6 +97,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     ph = decode(genome, k_dec, cfg)
     if rp is not None:
         ph = ph._replace(rp=rp)
+    if delta_theta is not None:
+        ph = ph._replace(delta_theta=jnp.asarray(delta_theta, jnp.float32))
     if readout_w is not None:
         H = cfg.genome.n_hidden_max
         ph = ph._replace(w0=ph.w0.at[cfg.n_in:cfg.n_in + H, H - cfg.n_neurons:].set(readout_w))

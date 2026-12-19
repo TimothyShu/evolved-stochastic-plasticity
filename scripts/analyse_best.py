@@ -75,7 +75,17 @@ for ch in range(cfg.n_obs):
 into_out = np.zeros((cfg.n_pre, N), bool); into_out[:, cols_out] = True
 hid_out = np.zeros((cfg.n_pre, N), bool); hid_out[NI:NI + H, H:] = True
 in_out = np.zeros((cfg.n_pre, N), bool); in_out[:NI, H:] = True
+class WithDth:
+    def __init__(self, g, dth):
+        self.g, self.dth = g, dth
+
+
+out_out = np.zeros((cfg.n_pre, N), bool); out_out[NI + H:, H:] = True
 P = lambda mask: g._replace(plastic=g.plastic & jnp.asarray(mask))
+from esp.config import adaptation_jump  # noqa: E402
+_dj = adaptation_jump(cfg.alif, cfg.dt)
+dth_hid = np.where(np.arange(N) < H, _dj, 0.0)
+dth_out = np.where(np.arange(N) >= H, _dj, 0.0)
 variants = {
     "evolved": (cfg, g),
     "no_plasticity": (replace(cfg, **{"plasticity.rule": "identity"}), g),
@@ -83,7 +93,11 @@ variants = {
     "no_readout": (cfg, P(~into_out)),
     "hid->out_only": (cfg, P(hid_out)),
     "in->out_only": (cfg, P(in_out)),
+    "out->out_only": (cfg, P(out_out)),
+    "in+out->out": (cfg, P(in_out | out_out)),
     "no_adaptation": (replace(cfg, **{"alif.delta_theta": 0.0}), g),   # Δθ = 0: every neuron LIF
+    "adapt_hidden_only": (cfg, WithDth(g, dth_hid)),   # outputs LIF
+    "adapt_out_only": (cfg, WithDth(g, dth_out)),      # hidden LIF
     # evolved rule params on FRESH random structures (one per lifetime): how much of the
     # result is the evolved structure vs the evolved rule?
     "random_struct": (cfg, "random"),
@@ -91,21 +105,25 @@ variants = {
 keys = jax.random.split(jax.random.PRNGKey(a.seed), a.lifetimes)
 B = a.block
 print(f"\n{a.lifetimes} fresh lifetimes each; curve = accuracy per {B}-trial block")
-print(f"{'variant':14s} {'acc':>5s} {'final':>6s} {'reach':>6s} {'ttc_med':>7s} {'silent':>6s}  curve")
+print(f"{'variant':17s} {'acc':>5s} {'final':>6s} {'reach':>6s} {'ttc_med':>7s} {'silent':>6s} {'acc_resp':>8s}  curve")
 for name, (c, gg) in variants.items():
     def one(k, c=c, gg=gg):
+        dth = None
+        if isinstance(gg, WithDth):  # genome + per-neuron Δθ override
+            gg, dth = gg.g, gg.dth
         if isinstance(gg, str):   # random structure, evolved rule genes
             kg, k = jax.random.split(k)
             gg = random_genome(jax.random.fold_in(kg, 7), c)._replace(rule=g.rule)
-        _, m, _ = lifetime(gg, k, c)
+        _, m, _ = lifetime(gg, k, c, delta_theta=dth)
         return m
     m = jax.jit(jax.vmap(one))(keys)
     out = np.asarray(m["outcomes"])
     ttc = np.where(np.asarray(m["reached"]) > 0, np.asarray(m["trials_to_criterion"]), c.task.n_trials)
     curve = out[:, : (out.shape[1] // B) * B].reshape(len(out), -1, B).mean((0, 2))
-    print(f"{name:14s} {out.mean():5.2f} {np.asarray(m['final_acc']).mean():6.2f} "
+    print(f"{name:17s} {out.mean():5.2f} {np.asarray(m['final_acc']).mean():6.2f} "
           f"{np.asarray(m['reached']).mean():6.2f} {np.median(ttc):7.0f} "
-          f"{np.asarray(m['frac_silent_decisions']).mean():6.2f}  " + " ".join(f"{x:.2f}" for x in curve))
+          f"{np.asarray(m['frac_silent_decisions']).mean():6.2f} {np.asarray(m['acc_responded']).mean():8.2f}  "
+          + " ".join(f"{x:.2f}" for x in curve))
 
 # mapping split: does it learn BOTH mappings, or ride an innate side preference?
 # Mapping fixed to A (rewarded pool = target); mapping B is emulated exactly by
