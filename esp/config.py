@@ -139,6 +139,9 @@ class GenomeConfig:
     tau_trace_range: tuple = (10.0, 200.0)   # pre/post trace taus (ms)
     tau_elig_range: tuple = (20.0, 2000.0)   # eligibility trace tau (ms)
     eta_range: tuple = (0.0, 0.05)           # learning rate
+    # Initial fraction of synapses flagged plastic (1.0 = all, Stage 0–2 default). < 1 lets
+    # selection decide WHERE plasticity lives (with plastic_flip_prob as the drift rate).
+    init_plastic_frac: float = 1.0
     eta_scale: str = "linear"                # linear (Stage 0/1) | log (eta_range must be > 0):
                                              # with soft bounds η must be ≪ B, and a linear gene
                                              # spends almost all its range on η too large to use
@@ -163,6 +166,7 @@ class TaskConfig:
     go_ms: float = 150.0
     iti_ms: float = 200.0       # gap after the decision; δ is delivered at its start
     noise_level: float = 0.25   # background-noise channel, fraction of io.r_max
+    reversal_every: int = 0         # evidence: invert the cue→action mapping every N trials (0 = never)
     random_mapping: bool = False    # evidence: cue→action mapping drawn per lifetime (Stage 2 validity control)
     switch_every: int = 10      # reflex: cue changes every N env steps
     grace_steps: int = 2        # reflex: env steps after a switch that aren't scored
@@ -315,6 +319,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError("evo.mutation_warmup_scale < 1 would NARROW exploration during warm-up")
     if not 1 <= ec.tournament_size <= ec.population_size:
         raise ValueError(f"evo.tournament_size must be in [1, population_size={ec.population_size}]")
+    if not 0.0 <= cfg.genome.init_plastic_frac <= 1.0:
+        raise ValueError("genome.init_plastic_frac must be in [0, 1]")
+    if cfg.task.reversal_every < 0:
+        raise ValueError("task.reversal_every must be >= 0")
     if cfg.genome.eta_scale not in ("linear", "log"):
         raise ValueError(f"genome.eta_scale must be linear|log, got {cfg.genome.eta_scale!r}")
     if cfg.genome.eta_scale == "log" and not 0 < cfg.genome.eta_range[0] < cfg.genome.eta_range[1]:

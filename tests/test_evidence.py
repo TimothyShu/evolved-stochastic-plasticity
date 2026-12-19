@@ -158,3 +158,32 @@ def test_random_mapping_flips_reward_per_lifetime():
     act = np.zeros(on.n_actions, np.float32); act[1 - int(s.target)] = 3.0
     _, _, r, _ = ev.step(s, jax.numpy.asarray(act), on)
     assert float(r) == 1.0
+
+
+def test_reversal_flips_rewarded_action_every_n_trials():
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from esp.config import load_config
+    from esp.tasks import evidence as ev
+    cfg = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 1, "task.reversal_every": 3})
+    s, _ = ev.reset(jax.random.PRNGKey(0), cfg)
+    tm = ev.timing(cfg)
+    for n in range(7):
+        st = s._replace(t=jnp.asarray(tm.go_end, jnp.int32), n_decisions=jnp.asarray(n, jnp.int32))
+        act = np.zeros(cfg.n_actions, np.float32); act[int(s.target)] = 3.0   # always "original" answer
+        _, _, r, _ = ev.step(st, jnp.asarray(act), cfg)
+        assert float(r) == (1.0 if (n // 3) % 2 == 0 else 0.0), n
+
+
+def test_init_plastic_frac():
+    import jax
+    import numpy as np
+    from esp.config import load_config, replace
+    from esp.genome.direct import random_genome
+    cfg = load_config("configs/stage2_test.yaml")
+    g1 = random_genome(jax.random.PRNGKey(0), cfg)
+    g5 = random_genome(jax.random.PRNGKey(0), replace(cfg, **{"genome.init_plastic_frac": 0.5}))
+    assert np.asarray(g1.plastic).all()
+    assert 0.45 < np.asarray(g5.plastic).mean() < 0.55
+    assert np.array_equal(np.asarray(g1.edge_mask), np.asarray(g5.edge_mask))   # rest unchanged

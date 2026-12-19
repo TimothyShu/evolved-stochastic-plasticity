@@ -129,6 +129,8 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
     counts = jnp.where(in_go, s.counts + action, s.counts)
     decide = s.t == tm.go_end
     want = s.target ^ s.flip                                        # rewarded action this lifetime
+    if cfg.task.reversal_every > 0:                                 # mapping inverts every N trials
+        want = want ^ ((s.n_decisions // cfg.task.reversal_every) % 2)
     choice_ok = (counts[want] > counts[1 - want])                   # strict: ties are wrong
     correct = decide & choice_ok
     reward = correct.astype(jnp.float32)

@@ -134,6 +134,8 @@ def random_genome(key: jax.Array, cfg: ExperimentConfig) -> Genome:
     w = jnp.abs(jax.random.normal(k[3], (n_pre, N))) * gc.w_init_std
     edge_mask = jax.random.uniform(k[4], (n_pre, N)) < gc.init_edge_density
     plastic = jnp.ones((n_pre, N), bool)
+    if gc.init_plastic_frac < 1.0:   # own fold: the other genome fields are unchanged
+        plastic = jax.random.uniform(jax.random.fold_in(k[4], 0x504C), (n_pre, N)) < gc.init_plastic_frac
     # tau_prior gene from the (previously unused) k[6], so the first five genes —
     # and every pre-forgetting run — are bit-identical to before.
     rule = jnp.concatenate([jax.random.uniform(k[5], (N_LEGACY_RULE,)),
