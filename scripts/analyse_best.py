@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""
+analyse_best.py — what did the evolved genome actually learn, and how?
+
+Loads <run_dir>/config.yaml + best_genome.npz and runs N fresh lifetimes (keys
+disjoint from training) under ablations:
+    evolved          as evolved
+    no_plasticity    rule → identity (same structure, weights never change)
+    readout_only     plastic flags kept only on synapses INTO output neurons
+    no_readout       plastic flags removed from synapses into output neurons
+    flip0 / flip1    as evolved, cue→action mapping forced to each value
+For each: lifetime accuracy, final-window accuracy, fraction reaching criterion,
+median trials-to-criterion, silent decisions, and a learning curve (accuracy per
+block of trials). Also prints the genome: rule params, plastic fraction and edge
+counts per pathway (input→hidden, hidden→hidden, hidden→out, input→out, out→*).
+
+    python scripts/analyse_best.py <run_dir> [--lifetimes 64] [--block 10]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from esp.config import load_config, replace  # noqa: E402
+from esp.genome.direct import connected, decode_rule  # noqa: E402
+from esp.infra.logger import load_genome  # noqa: E402
+from esp.rollout import lifetime  # noqa: E402
+
+p = argparse.ArgumentParser()
+p.add_argument("run_dir")
+p.add_argument("--lifetimes", type=int, default=64)
+p.add_argument("--block", type=int, default=10)
+p.add_argument("--seed", type=int, default=0xA11)
+a = p.parse_args()
+rd = Path(a.run_dir)
+cfg = load_config(rd / "config.yaml")
+g = load_genome(rd / "best_genome.npz")
+H, NI, N = cfg.genome.n_hidden_max, cfg.n_in, cfg.n_neurons
+n_out = cfg.genome.n_out
+
+# ── genome summary ───────────────────────────────────────────────────────────
+conn = np.asarray(connected(g, cfg))
+plas = conn & np.asarray(g.plastic)
+rows_in = np.arange(cfg.n_pre) < NI
+rows_hid = (np.arange(cfg.n_pre) >= NI) & (np.arange(cfg.n_pre) < NI + H)
+rows_out = np.arange(cfg.n_pre) >= NI + H
+cols_hid = np.arange(N) < H
+cols_out = ~cols_hid
+obs_names = ["L", "R", "GO", "noise"][: cfg.n_obs]
+rp = decode_rule(g.rule, cfg)
+print(f"rule {cfg.plasticity.rule}: " + "  ".join(f"{k}={float(v):.4g}" for k, v in rp._asdict().items()))
+print(f"active hidden {int(np.asarray(g.active)[:H].sum())}/{H}, inhibitory hidden "
+      f"{int((np.asarray(g.active) & np.asarray(g.inhib))[:H].sum())}")
+print(f"{'pathway':16s} {'edges':>6s} {'plastic':>8s}")
+for name, r, c in [("input->hidden", rows_in, cols_hid), ("hidden->hidden", rows_hid, cols_hid),
+                   ("hidden->out", rows_hid, cols_out), ("input->out", rows_in, cols_out),
+                   ("out->any", rows_out, np.ones(N, bool))]:
+    blk = conn[np.ix_(r, c)]; pb = plas[np.ix_(r, c)]
+    print(f"{name:16s} {int(blk.sum()):6d} {pb.sum() / max(blk.sum(), 1):8.2f}")
+# per input channel → output pools (direct wiring the GO/noise "scaffold" might use)
+pool = cfg.io.out_pool
+for ch in range(cfg.n_obs):
+    rows = np.zeros(cfg.n_pre, bool); rows[ch * cfg.io.in_pop:(ch + 1) * cfg.io.in_pop] = True
+    per_pool = [int(conn[np.ix_(rows, np.arange(N) >= H + k * pool)][:, :pool].sum()) for k in range(cfg.n_actions)]
+    per_hid = int(conn[np.ix_(rows, cols_hid)].sum())
+    print(f"  input {obs_names[ch]:5s} -> hidden {per_hid:4d}  -> pools {per_pool}")
+
+# ── ablations ────────────────────────────────────────────────────────────────
+into_out = np.zeros((cfg.n_pre, N), bool); into_out[:, cols_out] = True
+variants = {
+    "evolved": (cfg, g),
+    "no_plasticity": (replace(cfg, **{"plasticity.rule": "identity"}), g),
+    "readout_only": (cfg, g._replace(plastic=g.plastic & jnp.asarray(into_out))),
+    "no_readout": (cfg, g._replace(plastic=g.plastic & ~jnp.asarray(into_out))),
+}
+keys = jax.random.split(jax.random.PRNGKey(a.seed), a.lifetimes)
+B = a.block
+print(f"\n{a.lifetimes} fresh lifetimes each; curve = accuracy per {B}-trial block")
+print(f"{'variant':14s} {'acc':>5s} {'final':>6s} {'reach':>6s} {'ttc_med':>7s} {'silent':>6s}  curve")
+for name, (c, gg) in variants.items():
+    def one(k, c=c, gg=gg):
+        _, m, _ = lifetime(gg, k, c)
+        return m
+    m = jax.jit(jax.vmap(one))(keys)
+    out = np.asarray(m["outcomes"])
+    ttc = np.where(np.asarray(m["reached"]) > 0, np.asarray(m["trials_to_criterion"]), c.task.n_trials)
+    curve = out[:, : (out.shape[1] // B) * B].reshape(len(out), -1, B).mean((0, 2))
+    print(f"{name:14s} {out.mean():5.2f} {np.asarray(m['final_acc']).mean():6.2f} "
+          f"{np.asarray(m['reached']).mean():6.2f} {np.median(ttc):7.0f} "
+          f"{np.asarray(m['frac_silent_decisions']).mean():6.2f}  " + " ".join(f"{x:.2f}" for x in curve))
+
+# mapping split: does it learn BOTH mappings, or ride an innate side preference?
+# Mapping fixed to A (rewarded pool = target); mapping B is emulated exactly by
+# swapping the two output pools in the genome (pool k ↔ pool 1−k) under mapping A.
+if cfg.task.random_mapping and cfg.n_actions == 2:
+    print()
+    for fl in (0, 1):
+        c = replace(cfg, **{"task.random_mapping": False})
+        # random_mapping off = flip 0; flip 1 emulated by swapping the two output pools' wiring
+        gg = g
+        if fl == 1:
+            perm = np.arange(N); n0 = H
+            perm[n0:n0 + pool], perm[n0 + pool:n0 + 2 * pool] = (np.arange(n0 + pool, n0 + 2 * pool),
+                                                                 np.arange(n0, n0 + pool))
+            prow = np.concatenate([np.arange(NI), NI + perm])
+            gg = g._replace(active=g.active[perm], inhib=g.inhib[perm], position=g.position[perm],
+                            edge_mask=g.edge_mask[prow][:, perm], plastic=g.plastic[prow][:, perm],
+                            w=g.w[prow][:, perm])
+        m = jax.jit(jax.vmap(lambda k, c=c, gg=gg: lifetime(gg, k, c)[1]))(keys)
+        out = np.asarray(m["outcomes"])
+        print(f"mapping {'A' if fl == 0 else 'B (pools swapped)'}: acc {out.mean():.2f} "
+              f"final {np.asarray(m['final_acc']).mean():.2f} first {B} trials {out[:, :B].mean():.2f}")
