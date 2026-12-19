@@ -28,7 +28,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from esp.config import load_config, replace  # noqa: E402
-from esp.genome.direct import connected, decode_rule  # noqa: E402
+from esp.genome.direct import connected, decode_rule, random_genome  # noqa: E402
 from esp.infra.logger import load_genome  # noqa: E402
 from esp.rollout import lifetime  # noqa: E402
 
@@ -73,11 +73,20 @@ for ch in range(cfg.n_obs):
 
 # ── ablations ────────────────────────────────────────────────────────────────
 into_out = np.zeros((cfg.n_pre, N), bool); into_out[:, cols_out] = True
+hid_out = np.zeros((cfg.n_pre, N), bool); hid_out[NI:NI + H, H:] = True
+in_out = np.zeros((cfg.n_pre, N), bool); in_out[:NI, H:] = True
+P = lambda mask: g._replace(plastic=g.plastic & jnp.asarray(mask))
 variants = {
     "evolved": (cfg, g),
     "no_plasticity": (replace(cfg, **{"plasticity.rule": "identity"}), g),
-    "readout_only": (cfg, g._replace(plastic=g.plastic & jnp.asarray(into_out))),
-    "no_readout": (cfg, g._replace(plastic=g.plastic & ~jnp.asarray(into_out))),
+    "readout_only": (cfg, P(into_out)),          # every synapse INTO outputs (hidden + input)
+    "no_readout": (cfg, P(~into_out)),
+    "hid->out_only": (cfg, P(hid_out)),
+    "in->out_only": (cfg, P(in_out)),
+    "no_adaptation": (replace(cfg, **{"alif.delta_theta": 0.0}), g),   # Δθ = 0: every neuron LIF
+    # evolved rule params on FRESH random structures (one per lifetime): how much of the
+    # result is the evolved structure vs the evolved rule?
+    "random_struct": (cfg, "random"),
 }
 keys = jax.random.split(jax.random.PRNGKey(a.seed), a.lifetimes)
 B = a.block
@@ -85,6 +94,9 @@ print(f"\n{a.lifetimes} fresh lifetimes each; curve = accuracy per {B}-trial blo
 print(f"{'variant':14s} {'acc':>5s} {'final':>6s} {'reach':>6s} {'ttc_med':>7s} {'silent':>6s}  curve")
 for name, (c, gg) in variants.items():
     def one(k, c=c, gg=gg):
+        if isinstance(gg, str):   # random structure, evolved rule genes
+            kg, k = jax.random.split(k)
+            gg = random_genome(jax.random.fold_in(kg, 7), c)._replace(rule=g.rule)
         _, m, _ = lifetime(gg, k, c)
         return m
     m = jax.jit(jax.vmap(one))(keys)
