@@ -21,6 +21,12 @@ resets neuron state + traces there); end / reward event at the decision step.
 Requires io.decoder = "counts" (the per-env-step action is the output spike-count
 vector). n_cues must be odd so the majority is always defined; 1 cue is the
 delayed-response diagnostic (curriculum 1 → 7, D3a).
+
+Fixed-timing cue slots (task.cue_slots = S > 0): the cue period always has S slots and
+only the LAST k are active (k = evidence_cues, or per trial from task.cue_schedule), so
+the last-cue → GO interval is the same for every k and k is the only thing that varies.
+The majority is over the active cues. cue_slots = 0 keeps the legacy timing (S = k)
+bit-identically.
 """
 
 from __future__ import annotations
@@ -55,6 +61,22 @@ def _steps(ms: float, env_ms: float, name: str) -> int:
     return int(round(n))
 
 
+def n_slots(cfg: ExperimentConfig) -> int:
+    return cfg.task.cue_slots or cfg.task.evidence_cues
+
+
+def active_cues(trial_idx, cfg: ExperimentConfig):
+    """Active cue count for a trial (traced trial index): cue_schedule's last entry with
+    start ≤ trial_idx, else evidence_cues."""
+    sch = cfg.task.cue_schedule
+    if not sch:
+        return jnp.asarray(cfg.task.evidence_cues, jnp.int32)
+    k = jnp.asarray(sch[0][1], jnp.int32)
+    for start, kk in sch[1:]:
+        k = jnp.where(trial_idx >= start, jnp.int32(kk), k)
+    return k
+
+
 def timing(cfg: ExperimentConfig) -> Timing:
     tc = cfg.task
     env_ms = cfg.dt * tc.substeps
@@ -65,7 +87,7 @@ def timing(cfg: ExperimentConfig) -> Timing:
     iti = _steps(tc.iti_ms, env_ms, "iti_ms")
     if cue < 1 or go < 1 or iti < 1:
         raise ValueError("cue_ms, go_ms and iti_ms must each be at least one env step")
-    cue_period = tc.evidence_cues * (cue + gap)
+    cue_period = n_slots(cfg) * (cue + gap)
     go_start = cue_period + delay
     return Timing(cue, gap, cue_period, delay, go, iti, go_start + go + iti, go_start, go_start + go - 1)
 
@@ -83,20 +105,24 @@ class EvidenceState(NamedTuple):
     go_spikes: jnp.ndarray    # float: output spikes summed over all GO windows
     key: jax.Array
     flip: jnp.ndarray         # int32 per-LIFETIME mapping: rewarded action = target XOR flip
+    n_active: jnp.ndarray     # int32 active cues this trial (the last n_active of n_slots)
 
 
-def _new_trial(key, cfg):
+def _new_trial(key, cfg, k_active):
+    S = n_slots(cfg)
     k_sides, k_next = jax.random.split(key)
-    sides = jax.random.bernoulli(k_sides, 0.5, (cfg.task.evidence_cues,)).astype(jnp.int32)
-    target = (2 * jnp.sum(sides) > cfg.task.evidence_cues).astype(jnp.int32)
+    sides = jax.random.bernoulli(k_sides, 0.5, (S,)).astype(jnp.int32)
+    active = jnp.arange(S) >= S - k_active
+    target = (2 * jnp.sum(jnp.where(active, sides, 0)) > k_active).astype(jnp.int32)
     return sides, target, k_next
 
 
 def _obs(s: EvidenceState, tm: Timing, cfg: ExperimentConfig) -> jnp.ndarray:
     t = s.t
     in_cues = t < tm.cue_period
-    i = jnp.minimum(t // (tm.cue + tm.gap), cfg.task.evidence_cues - 1)
-    cue_on = in_cues & ((t % (tm.cue + tm.gap)) < tm.cue)
+    S = n_slots(cfg)
+    i = jnp.minimum(t // (tm.cue + tm.gap), S - 1)
+    cue_on = in_cues & ((t % (tm.cue + tm.gap)) < tm.cue) & (i >= S - s.n_active)
     side = s.sides[i]
     go_on = (t >= tm.go_start) & (t <= tm.go_end)
     return jnp.stack([
@@ -109,8 +135,9 @@ def _obs(s: EvidenceState, tm: Timing, cfg: ExperimentConfig) -> jnp.ndarray:
 
 def reset(key: jax.Array, cfg: ExperimentConfig):
     tm = timing(cfg)
-    sides, target, key = _new_trial(key, cfg)
     z = jnp.zeros((), jnp.int32)
+    k0 = active_cues(z, cfg)
+    sides, target, key = _new_trial(key, cfg, k0)
     # Validity control (Stage 2): with task.random_mapping the cue→action mapping is drawn
     # once per lifetime, so no inherited structure can beat chance — only within-lifetime
     # learning can. Drawn from a fold of the reset key: the trial stream is unchanged.
@@ -118,7 +145,7 @@ def reset(key: jax.Array, cfg: ExperimentConfig):
             if cfg.task.random_mapping else z)
     s = EvidenceState(z, sides, target, jnp.zeros(cfg.n_actions, jnp.float32),
                       jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z,
-                      jnp.zeros((), jnp.float32), key, flip)
+                      jnp.zeros((), jnp.float32), key, flip, k0)
     return s, _obs(s, tm, cfg)
 
 
@@ -138,7 +165,9 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
 
     t = s.t + 1
     wrap = t >= tm.trial
-    sides_n, target_n, key_n = _new_trial(s.key, cfg)
+    n_dec = s.n_decisions + decide.astype(jnp.int32)            # = index of the next trial at wrap
+    k_n = active_cues(n_dec, cfg)
+    sides_n, target_n, key_n = _new_trial(s.key, cfg, k_n)
     s2 = EvidenceState(
         t=jnp.where(wrap, 0, t),
         sides=jnp.where(wrap, sides_n, s.sides),
@@ -146,12 +175,13 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
         counts=jnp.where(wrap, jnp.zeros_like(counts), counts),
         last_end=decide,
         last_correct=correct.astype(jnp.float32),
-        n_decisions=s.n_decisions + decide.astype(jnp.int32),
+        n_decisions=n_dec,
         n_silent=s.n_silent + silent.astype(jnp.int32),
         n_correct=s.n_correct + correct.astype(jnp.int32),
         go_spikes=s.go_spikes + jnp.where(decide, jnp.sum(counts), 0.0),
         key=jnp.where(wrap, key_n, s.key),
         flip=s.flip,
+        n_active=jnp.where(wrap, k_n, s.n_active),
     )
     return s2, _obs(s2, tm, cfg), reward, jnp.zeros((), bool)
 

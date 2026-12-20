@@ -37,12 +37,52 @@ p.add_argument("run_dir")
 p.add_argument("--lifetimes", type=int, default=64)
 p.add_argument("--block", type=int, default=10)
 p.add_argument("--seed", type=int, default=0xA11)
+p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+               help="evaluate under changed task settings (transfer), e.g. task.evidence_cues=7")
+p.add_argument("--only-transfer", action="store_true",
+               help="skip the genome table and ablations; print evolved accuracy (+ by margin)")
 a = p.parse_args()
 rd = Path(a.run_dir)
+import yaml as _yaml  # noqa: E402
 cfg = load_config(rd / "config.yaml")
+if a.set:
+    cfg = replace(cfg, **{kv.split("=", 1)[0]: _yaml.safe_load(kv.split("=", 1)[1]) for kv in a.set})
+    print(f"TRANSFER: evaluating under {a.set}")
 g = load_genome(rd / "best_genome.npz")
 H, NI, N = cfg.genome.n_hidden_max, cfg.n_in, cfg.n_neurons
 n_out = cfg.genome.n_out
+
+def by_margin(c, gg, keys):
+    """Evolved genome under config c: accuracy by |#L − #R| among active cues, per
+    10-trial block averaged. Uses record='env' (task state per env step)."""
+    from esp.tasks import evidence as ev
+    S = ev.n_slots(c)
+
+    def one(k):
+        _, m, _, ys = lifetime(gg, k, c, record="env")
+        e = ys["env"]
+        act = jnp.arange(S)[None, :] >= S - e.n_active[:, None]
+        nR = jnp.sum(jnp.where(act, e.sides, 0), 1)
+        margin = jnp.abs(2 * nR - e.n_active)
+        return e.last_end, margin, e.last_correct, e.n_active, m["outcomes"]
+    end, margin, corr, nact, out = [np.asarray(x) for x in jax.jit(jax.vmap(one))(keys)]
+    sel = end.astype(bool)
+    mg, cr, na = margin[sel], corr[sel], nact[sel]
+    print(f"accuracy {out.mean():.3f}  final {out[:, -c.task.final_window:].mean():.3f}  "
+          f"curve " + " ".join(f"{x:.2f}" for x in out[:, :(out.shape[1] // 10) * 10]
+                                 .reshape(len(out), -1, 10).mean((0, 2))))
+    for k in sorted(set(na.tolist())):
+        row = [f"k={k}:"]
+        for mm in range(1 if k % 2 else 0, k + 1, 2):
+            msk = (na == k) & (mg == mm)
+            if msk.sum():
+                row.append(f"margin {mm}: {cr[msk].mean():.2f} (n={int(msk.sum())})")
+        print("  " + "  ".join(row))
+
+
+if a.only_transfer:
+    by_margin(cfg, g, jax.random.split(jax.random.PRNGKey(a.seed), a.lifetimes))
+    raise SystemExit
 
 # ── genome summary ───────────────────────────────────────────────────────────
 conn = np.asarray(connected(g, cfg))

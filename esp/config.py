@@ -166,6 +166,8 @@ class TaskConfig:
     go_ms: float = 150.0
     iti_ms: float = 200.0       # gap after the decision; δ is delivered at its start
     noise_level: float = 0.25   # background-noise channel, fraction of io.r_max
+    cue_slots: int = 0              # evidence: fixed cue-period slots, last k active (0 = k slots, legacy)
+    cue_schedule: tuple = ()        # evidence: ((trial_start, k), ...) active cues per trial (within-lifetime curriculum)
     reversal_every: int = 0         # evidence: invert the cue→action mapping every N trials (0 = never)
     random_mapping: bool = False    # evidence: cue→action mapping drawn per lifetime (Stage 2 validity control)
     switch_every: int = 10      # reflex: cue changes every N env steps
@@ -196,6 +198,9 @@ class EvoConfig:
     # with E measured ONCE before either runs → E[ΔE] = 0 at every density (edge count
     # is a driftless walk, so systematic change under a penalty is selection, not
     # operator bias). No stranding guard; prune_isolated handles orphans.
+    # Evolutionary curriculum: ((gen_start, k_active_cues), ...) — the evidence task's
+    # active cue count per generation range (needs task.cue_slots ≥ max k: fixed timing).
+    task_stages: tuple = ()
     edge_ops: str = "coin"          # coin | churn
     edge_churn: float = 0.003       # churn: expected fraction of edges added (and removed) per gen
     # Remove hidden neurons with no in- or no out-edge, iterated to a fixed point. Lossless
@@ -321,6 +326,24 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError(f"evo.tournament_size must be in [1, population_size={ec.population_size}]")
     if not 0.0 <= cfg.genome.init_plastic_frac <= 1.0:
         raise ValueError("genome.init_plastic_frac must be in [0, 1]")
+    tc = cfg.task
+    ks = [tc.evidence_cues] + [int(k) for _, k in tc.cue_schedule] + \
+         [int(k) for _, k in cfg.evo.task_stages]
+    if tc.cue_schedule:
+        starts = [int(a) for a, _ in tc.cue_schedule]
+        if starts[0] != 0 or starts != sorted(starts):
+            raise ValueError("task.cue_schedule must start at trial 0 and be sorted")
+    if cfg.evo.task_stages:
+        gs = [int(a) for a, _ in cfg.evo.task_stages]
+        if gs[0] != 0 or gs != sorted(gs):
+            raise ValueError("evo.task_stages must start at generation 0 and be sorted")
+    if (tc.cue_schedule or cfg.evo.task_stages) and tc.cue_slots < max(ks):
+        raise ValueError(f"task.cue_slots = {tc.cue_slots} must be >= every scheduled cue count "
+                         f"(max {max(ks)}) so trial timing is fixed across stages")
+    if tc.cue_slots and tc.cue_slots < max(ks):
+        raise ValueError("task.cue_slots must be >= the active cue count")
+    if any(k < 1 or k % 2 == 0 for k in ks):
+        raise ValueError(f"active cue counts must be odd and >= 1, got {ks}")
     if cfg.task.reversal_every < 0:
         raise ValueError("task.reversal_every must be >= 0")
     if cfg.genome.eta_scale not in ("linear", "log"):
@@ -378,7 +401,7 @@ def _build(cls, d: dict[str, Any]):
         if sub is not None:
             kwargs[k] = _build(sub, v or {})
         elif isinstance(v, list):
-            kwargs[k] = tuple(v)
+            kwargs[k] = tuple(tuple(x) if isinstance(x, list) else x for x in v)  # hashable
         else:
             kwargs[k] = v
     return cls(**kwargs)

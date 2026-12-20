@@ -176,8 +176,12 @@ def run_evolution(
     resume_from: str | Path | None = None,
     state_checkpoint_dir: str | Path | None = None,
     state_checkpoint_every: int = 50,
+    evaluate_for_gen: Callable | None = None,
 ):
+    """evaluate_for_gen(g) -> evaluator for the population evaluated AT generation g
+    (evolutionary curriculum, evo.task_stages); default: `evaluate` throughout."""
     from ..infra.logger import load_training_state, save_training_state
+    ev_at = evaluate_for_gen or (lambda g: evaluate)
 
     evolve_step = make_evolve_step(cfg)
 
@@ -188,7 +192,7 @@ def run_evolution(
         start_gen = 0
         key, k_init, k_eval = jax.random.split(key, 3)
         pop = init_population(k_init, cfg)
-        f_raw, metrics = evaluate(pop, k_eval)
+        f_raw, metrics = ev_at(0)(pop, k_eval)
         fitness = adjusted_fitness(f_raw, pop, cfg, 0, metrics)
 
     if state_checkpoint_dir is not None:
@@ -206,7 +210,7 @@ def run_evolution(
 
         key, k_step, k_eval = jax.random.split(key, 3)
         pop = evolve_step(k_step, pop, fitness, mutation_scale(gen, cfg.evo))
-        f_raw, metrics = evaluate(pop, k_eval)
+        f_raw, metrics = ev_at(gen + 1)(pop, k_eval)
         fitness = adjusted_fitness(f_raw, pop, cfg, gen + 1, metrics)
 
         nxt = gen + 1

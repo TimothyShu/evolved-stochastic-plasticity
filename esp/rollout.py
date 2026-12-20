@@ -71,7 +71,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
       start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
       set at the end of the step), reward, trace_norm (Σ|eligibility or noise trace|
       right after any reset). record="full" adds spike_counts [T, N] (uint8, per env
-      step) and env (the task state after each step) — for decoding analyses."""
+      step) and env (the task state after each step) — for decoding analyses;
+      record="env" adds only env."""
     full = record == "full"
     task = tasks.get(cfg.task.name)
     trial = tasks.is_trial_task(task)
@@ -191,6 +192,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
               "hidden_spikes": hidden_step, "out_spikes": out_step}
         if full:   # per-neuron spike counts this env step + the task state after it
             ys["spike_counts"] = jnp.sum(zs, 0).astype(jnp.uint8)
+        if full or record == "env":   # the task state after each env step (no spike arrays)
             ys["env"] = env_state
         return c, ys
 

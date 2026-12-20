@@ -187,3 +187,54 @@ def test_init_plastic_frac():
     assert np.asarray(g1.plastic).all()
     assert 0.45 < np.asarray(g5.plastic).mean() < 0.55
     assert np.array_equal(np.asarray(g1.edge_mask), np.asarray(g5.edge_mask))   # rest unchanged
+
+
+def test_cue_slots_fixed_timing_and_last_k_active():
+    """cue_slots: timing fixed at S slots, only the last k carry input, majority over
+    the active cues; cue_slots=0 is the legacy layout."""
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from esp.config import load_config
+    from esp.tasks import evidence as ev
+    c1 = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 1, "task.cue_slots": 7})
+    c7 = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 7, "task.cue_slots": 7})
+    assert ev.timing(c1) == ev.timing(c7)
+    tm = ev.timing(c1)
+    for i in range(30):
+        s, _ = ev.reset(jax.random.PRNGKey(i), c1)
+        assert int(s.target) == int(s.sides[-1])           # majority of the single active cue
+        on = []
+        for t in range(tm.cue_period):
+            o = np.asarray(ev._obs(s._replace(t=jnp.asarray(t, jnp.int32)), tm, c1))
+            on.append(o[0] + o[1])
+        on = np.array(on)
+        assert on[: 6 * (tm.cue + tm.gap)].sum() == 0 and on.sum() == tm.cue
+
+
+def test_cue_schedule_changes_k_per_trial():
+    import jax
+    import jax.numpy as jnp
+    from esp.config import load_config
+    from esp.tasks import evidence as ev
+    c = load_config("configs/stage1_evidence.yaml", {"task.evidence_cues": 7, "task.cue_slots": 7,
+                                                      "task.cue_schedule": [[0, 1], [2, 3], [4, 7]]})
+    s, _ = ev.reset(jax.random.PRNGKey(0), c)
+    tm = ev.timing(c)
+    ks = [int(s.n_active)]
+    for _ in range(5 * tm.trial):
+        s, _, _, _ = ev.step(s, jnp.zeros(c.n_actions), c)
+        if int(s.t) == 0:
+            ks.append(int(s.n_active))
+    assert ks[:6] == [1, 1, 3, 3, 7, 7]
+
+
+def test_cue_schedule_validation():
+    import pytest
+    from esp.config import load_config
+    with pytest.raises(ValueError):
+        load_config("configs/stage1_evidence.yaml", {"task.cue_schedule": [[0, 1], [5, 3]]})   # slots < 3
+    with pytest.raises(ValueError):
+        load_config("configs/stage1_evidence.yaml", {"task.cue_slots": 7, "task.cue_schedule": [[0, 2]]})
+    with pytest.raises(ValueError):
+        load_config("configs/stage1_evidence.yaml", {"task.cue_slots": 7, "evo.task_stages": [[5, 1]]})

@@ -80,7 +80,20 @@ def main():
 
     out = Path(a.output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    evaluate = make_population_eval(cfg)
+    stages = cfg.evo.task_stages
+    if stages:   # evolutionary curriculum: active cue count by generation (fixed trial timing)
+        cfg = replace(cfg, **{"task.evidence_cues": int(stages[-1][1])})   # final difficulty
+        evals = {int(k): make_population_eval(replace(cfg, **{"task.evidence_cues": int(k)}))
+                 for _, k in stages}
+
+        def evaluate_for_gen(g):
+            k = [int(kk) for start, kk in stages if g >= int(start)][-1]
+            return evals[k]
+        evaluate = evals[int(stages[-1][1])]
+        print(f"[curriculum] task stages (gen, active cues): {stages}", flush=True)
+    else:
+        evaluate = make_population_eval(cfg)
+        evaluate_for_gen = None
     results = []
 
     for rep in range(a.n_replicates):
@@ -96,6 +109,7 @@ def main():
             resume_from=resume,
             state_checkpoint_dir=run_dir / "checkpoints",
             state_checkpoint_every=a.checkpoint_every,
+            evaluate_for_gen=evaluate_for_gen,
         )
         elapsed = time.time() - t0
         reeval = {}
