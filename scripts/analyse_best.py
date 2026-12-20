@@ -39,6 +39,9 @@ p.add_argument("--block", type=int, default=10)
 p.add_argument("--seed", type=int, default=0xA11)
 p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                help="evaluate under changed task settings (transfer), e.g. task.evidence_cues=7")
+p.add_argument("--from-state", default=None, metavar="NPZ",
+               help="take the best genome of a training-state checkpoint (e.g. checkpoints/"
+                    "state_gen_000050.npz) instead of best_genome.npz")
 p.add_argument("--only-transfer", action="store_true",
                help="skip the genome table and ablations; print evolved accuracy (+ by margin)")
 a = p.parse_args()
@@ -48,7 +51,14 @@ cfg = load_config(rd / "config.yaml")
 if a.set:
     cfg = replace(cfg, **{kv.split("=", 1)[0]: _yaml.safe_load(kv.split("=", 1)[1]) for kv in a.set})
     print(f"TRANSFER: evaluating under {a.set}")
-g = load_genome(rd / "best_genome.npz")
+if a.from_state:
+    from esp.infra.logger import load_training_state  # noqa: E402
+    _pop, _fit, _fr, _k, _gen = load_training_state(a.from_state, cfg)
+    _b = int(jnp.argmax(_fit))
+    g = jax.tree_util.tree_map(lambda x: x[_b], _pop)
+    print(f"genome: best of {a.from_state} (generation {_gen}, fitness {float(_fit[_b]):.3f})")
+else:
+    g = load_genome(rd / "best_genome.npz")
 H, NI, N = cfg.genome.n_hidden_max, cfg.n_in, cfg.n_neurons
 n_out = cfg.genome.n_out
 
