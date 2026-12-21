@@ -12,6 +12,7 @@ dependencies = ["jax>=0.4.30", "numpy", "pyyaml"]
 [project.optional-dependencies]
 cuda = ["jax[cuda12]"]
 dev = ["pytest"]
+diag = ["scikit-learn"]   # scripts/decodability.py, scripts/diag/{oracle_readout,decode_evolved}.py
 
 [tool.setuptools.packages.find]
 include = ["esp*"]
