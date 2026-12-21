@@ -36,11 +36,24 @@ p.add_argument("--trials", type=int, default=300)
 p.add_argument("--nets", type=int, default=6)
 p.add_argument("--B", default="0.01,0.03,0.1,0.3")
 p.add_argument("--i-gain", type=float, default=4.0)
+p.add_argument("--genome-run", default=None,
+               help="use this run's evolved best genome (and its config.yaml unless --config set)")
+p.add_argument("--mask", default="dense", choices=["dense", "edges"],
+               help="genome-run: oracle readout on all hidden→output pairs, or only existing edges")
 a = p.parse_args()
+GEN = None
+if a.genome_run:
+    from esp.infra.logger import load_genome
+    if a.config == str(ROOT / "configs/stage1_evidence.yaml"):
+        a.config = str(Path(a.genome_run) / "config.yaml")
 ov = {"plasticity.rule": "identity", "task.evidence_cues": a.cues, "task.delay_ms": a.delay,
       "task.n_trials": a.trials, "genome.design_readout_only": True}
 ov.update({kv.split("=", 1)[0]: yaml.safe_load(kv.split("=", 1)[1]) for kv in a.set})
+if a.genome_run:
+    ov.pop("genome.design_readout_only", None)
 cfg = load_config(a.config, ov)
+if a.genome_run:
+    GEN = load_genome(Path(a.genome_run) / "best_genome.npz")
 H, NA, P = cfg.genome.n_hidden_max, cfg.n_actions, cfg.io.out_pool
 tm = ev.timing(cfg); T = tm.trial
 keys = jax.random.split(jax.random.PRNGKey(0), a.nets)
@@ -49,7 +62,10 @@ rule0 = jnp.zeros(N_RULE_PARAMS)
 
 def run(key, R):
     kg, kl = jax.random.split(key)
-    g = dsg.build_genome(kg, cfg, rule=rule0)
+    g = GEN if GEN is not None else dsg.build_genome(kg, cfg, rule=rule0)
+    if R is not None and GEN is not None and a.mask == "edges":
+        from esp.genome.direct import connected
+        R = R * connected(GEN, cfg)[cfg.n_in:cfg.n_in + H, H:]
     _, m, _, ys = lifetime(g, kl, cfg, record="full", readout_w=R)
     return ys["spike_counts"], ys["env"].target, m["outcomes"], g.inhib[:H]
 
