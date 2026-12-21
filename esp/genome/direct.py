@@ -85,9 +85,29 @@ def pre_active(genome: Genome, cfg: ExperimentConfig) -> jnp.ndarray:
     return jnp.concatenate([jnp.ones(cfg.n_in, bool), genome.active])
 
 
+def allowed_edges(cfg: ExperimentConfig):
+    """[n_pre, N] bool of slots the architecture permits, or None if all are allowed
+    (genome.input_to_out = False forbids input → output; out_projects = False forbids
+    every edge from an output neuron)."""
+    gc = cfg.genome
+    if gc.input_to_out and gc.out_projects:
+        return None
+    H = gc.n_hidden_max
+    pre = jnp.arange(cfg.n_pre)[:, None]
+    cols = jnp.arange(cfg.n_neurons)[None, :] >= H
+    ok = jnp.ones((cfg.n_pre, cfg.n_neurons), bool)
+    if not gc.input_to_out:
+        ok = ok & ~((pre < cfg.n_in) & cols)
+    if not gc.out_projects:
+        ok = ok & ~(pre >= cfg.n_in + H)
+    return ok
+
+
 def connected(genome: Genome, cfg: ExperimentConfig) -> jnp.ndarray:
-    """[n_pre, N] bool: edges whose both endpoints are active."""
-    return genome.edge_mask & pre_active(genome, cfg)[:, None] & genome.active[None, :]
+    """[n_pre, N] bool: edges whose both endpoints are active (and the slot is allowed)."""
+    c = genome.edge_mask & pre_active(genome, cfg)[:, None] & genome.active[None, :]
+    allowed = allowed_edges(cfg)
+    return c if allowed is None else c & allowed
 
 
 # ── structural invariant (ported from ctrnn_evo.prune_isolated) ─────────────
@@ -200,5 +220,7 @@ def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
         delta_theta = dsg.delta_theta(cfg)
     else:
         delta_theta = jnp.full(cfg.n_neurons, adaptation_jump(cfg.alif, cfg.dt), jnp.float32)
+    if not gc.out_adaptive:   # outputs LIF: no memory of their own
+        delta_theta = jnp.where(jnp.arange(cfg.n_neurons) >= cfg.genome.n_hidden_max, 0.0, delta_theta)
     return Phenotype(w0, sign_pre, plastic_mask, genome.active, decode_rule(genome.rule, cfg),
                      delta_theta, w_std)

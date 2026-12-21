@@ -10,7 +10,8 @@ import jax
 import jax.numpy as jnp
 
 from ..config import EvoConfig, ExperimentConfig
-from ..genome.direct import N_LEGACY_RULE, Genome, connected, hidden_slots, pre_active, prune_isolated
+from ..genome.direct import (N_LEGACY_RULE, Genome, allowed_edges, connected, hidden_slots,
+                             pre_active, prune_isolated)
 
 
 def _random_eligible(key, eligible):
@@ -101,6 +102,8 @@ def remove_node(key, g: Genome, cfg: ExperimentConfig) -> Genome:
 def add_edge(key, g: Genome, cfg: ExperimentConfig) -> Genome:
     k_s, k_w = jax.random.split(key)
     eligible = pre_active(g, cfg)[:, None] & g.active[None, :] & ~g.edge_mask
+    if allowed_edges(cfg) is not None:
+        eligible = eligible & allowed_edges(cfg)
     flat, ok = _random_eligible(k_s, eligible.reshape(-1))
     w_new = jnp.abs(jax.random.normal(k_w)) * cfg.genome.w_init_std + 0.01
     em = g.edge_mask.reshape(-1).at[flat].set(True).reshape(g.edge_mask.shape)
@@ -144,6 +147,8 @@ def churn_edges(key, g: Genome, cfg: ExperimentConfig, p: float) -> Genome:
     E = jnp.sum(conn).astype(jnp.float32)
     not_self = ~jnp.eye(cfg.n_pre, cfg.n_neurons, k=-cfg.n_in, dtype=bool)
     empty = pre_active(g, cfg)[:, None] & g.active[None, :] & ~g.edge_mask & not_self
+    if allowed_edges(cfg) is not None:
+        empty = empty & allowed_edges(cfg)
     add = _pick_n(k_pa, empty, jax.random.poisson(k_na, p * E))
     rem = _pick_n(k_pr, conn, jax.random.poisson(k_nr, p * E))
     w_new = jnp.abs(jax.random.normal(k_w, g.w.shape)) * cfg.genome.w_init_std + 0.01

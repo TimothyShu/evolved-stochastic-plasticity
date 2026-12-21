@@ -142,6 +142,12 @@ class GenomeConfig:
     # Initial fraction of synapses flagged plastic (1.0 = all, Stage 0–2 default). < 1 lets
     # selection decide WHERE plasticity lives (with plastic_flip_prob as the drift rate).
     init_plastic_frac: float = 1.0
+    # Architecture priors (Stage 2, 22 Dec). With both off, cues can only reach the outputs
+    # through the hidden layer and the outputs hold no memory of their own — blocking the
+    # "presence code in the output pools" shortcut evolution found at 3 cues.
+    input_to_out: bool = True       # allow direct input → output edges
+    out_adaptive: bool = True       # output neurons adaptive (False: Δθ = 0 on outputs)
+    out_projects: bool = True       # allow edges FROM output neurons (False: pure readout layer)
     eta_scale: str = "linear"                # linear (Stage 0/1) | log (eta_range must be > 0):
                                              # with soft bounds η must be ≪ B, and a linear gene
                                              # spends almost all its range on η too large to use

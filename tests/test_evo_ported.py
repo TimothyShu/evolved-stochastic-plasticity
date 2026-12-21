@@ -269,3 +269,22 @@ def test_weight_mut_prob_touches_fraction():
     g1 = perturb_weights(jax.random.PRNGKey(22), g0, 0.2, 2.0, "multiplicative", 0.1)
     changed = np.asarray(g1.w != g0.w) & (np.asarray(g0.w) > 0)
     assert 0.07 < changed.sum() / (np.asarray(g0.w) > 0).sum() < 0.13
+
+
+def test_architecture_priors_no_input_to_out_and_lif_outputs():
+    from esp.config import load_config
+    from esp.genome.direct import decode
+    cfg = load_config("configs/stage2_test.yaml", {"genome.input_to_out": False, "genome.out_adaptive": False,
+                                                   "genome.out_projects": False, "genome.inherit_weights": True})
+    H, NI = cfg.genome.n_hidden_max, cfg.n_in
+    g = random_genome(jax.random.PRNGKey(30), cfg)
+    assert not np.asarray(connected(g, cfg))[:NI, H:].any()
+    step = jax.jit(lambda k, gg: mutate(k, gg, cfg))
+    for i in range(100):
+        g = step(jax.random.PRNGKey(300 + i), g)
+    assert not np.asarray(connected(g, cfg))[:NI, H:].any()
+    assert not np.asarray(connected(g, cfg))[NI + H:].any()              # outputs project nowhere
+    assert np.asarray(connected(g, cfg))[NI:NI + H, H:].any()          # hidden → out still allowed
+    ph = decode(g, jax.random.PRNGKey(1), cfg)
+    dth = np.asarray(ph.delta_theta)
+    assert (dth[H:] == 0).all() and (dth[:H] > 0).all()
