@@ -35,7 +35,9 @@ p.add_argument("--cues", type=int, default=1)
 p.add_argument("--trials", type=int, default=300)
 p.add_argument("--nets", type=int, default=6)
 p.add_argument("--B", default="0.01,0.03,0.1,0.3")
-p.add_argument("--i-gain", type=float, default=4.0)
+p.add_argument("--i-gain", default="auto",
+               help="gain on inhibitory readout rows, or 'auto': per network, balance the mean "
+                    "E and I readout drive on the recorded rates (the fixed 4 assumes 80/20 E/I)")
 p.add_argument("--genome-run", default=None,
                help="use this run's evolved best genome (and its config.yaml unless --config set)")
 p.add_argument("--mask", default="dense", choices=["dense", "edges"],
@@ -92,18 +94,27 @@ def stats(sc_, oc_):
 c, rate, tie, bias, acc = stats(sc, oc)
 print(f"birth readout: output rate {rate:.1f} Hz/neuron  ties {tie:.2f}  side bias {bias:.2f}  acc {acc:.2f}")
 sign = np.where(inh, -1.0, 1.0)
-s0, dec = [], []
+s0, dec, mus = [], [], []
 for i in range(a.nets):
     h = c[i, :, :H]; y = (tg[i, :n * T].reshape(n, T)[:, tm.go_start] == 0)
     clf = LogisticRegressionCV(Cs=8, cv=4, max_iter=3000).fit(h[:half], y[:half])
     dec.append(clf.score(h[half:], y[half:]))
     b, mu = clf.coef_[0], h[:half].mean(0)
+    mus.append(mu)
     s = b - (b @ mu / (mu @ mu)) * mu
     s0.append(s / np.abs(s).max())
 s0 = np.array(s0)
 print(f"decoder held-out acc {np.mean(dec):.2f}  (upper bound for the output stage)")
 for B in [float(x) for x in a.B.split(",")]:
-    g = np.where(sign < 0, a.i_gain, 1.0)
+    if a.i_gain == "auto":   # balance Σ_E g_E μ = Σ_I g_I μ per network, min gain 1 (keeps w ≥ 0)
+        mu_ = np.array(mus)
+        sE = np.where(sign > 0, mu_, 0).sum(1, keepdims=True)
+        sI = np.where(sign < 0, mu_, 0).sum(1, keepdims=True)
+        gE = np.maximum(sI / np.maximum(sE, 1e-9), 1.0)
+        gI = np.maximum(sE / np.maximum(sI, 1e-9), 1.0)
+        g = np.where(sign < 0, gI, gE)
+    else:
+        g = np.where(sign < 0, float(a.i_gain), 1.0)
     # signed weight sign·w: common part B/2·sign·g (cancels E vs I on average), differential
     # part ±B/2·s0 (the decoder direction, NOT scaled by g). w ≥ 0 since g ≥ 1 ≥ |s0|.
     w = np.stack([B / 2 * (g + sign * s0), B / 2 * (g - sign * s0)], -1)   # [nets, H, 2]
