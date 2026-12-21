@@ -66,3 +66,16 @@ def test_best_index_lexicographic():
     s = {"reach_frac": np.array([0.5, 0.75, 0.75]), "final_acc": np.array([0.9, 0.6, 0.7]),
          "median_ttc": np.array([10, 50, 80])}
     assert search.best_index(s) == 2
+
+
+def test_restrict_plastic_pathways():
+    from esp.genome.direct import random_genome
+    c = load_config("configs/stage2_test.yaml")
+    g = random_genome(jax.random.PRNGKey(0), c)
+    H, NI = c.genome.n_hidden_max, c.n_in
+    ho = np.asarray(search.restrict_plastic(g, c, "hid_out").plastic)
+    assert ho[NI:NI + H, H:].all() and not ho[:NI].any() and not ho[:, :H].any() and not ho[NI + H:].any()
+    io = np.asarray(search.restrict_plastic(g, c, "into_out").plastic)
+    up = np.asarray(search.restrict_plastic(g, c, "upstream").plastic)
+    assert not (io & up).any() and ((io | up) == np.asarray(g.plastic)).all()
+    assert search.restrict_plastic(g, c, "all") is g

@@ -52,7 +52,7 @@ ACCEPTS = {
                "horizon", "checkpoint-every", "early-stop-window", "resume", "smoke-test", "quiet",
                "final-evals"},
     "search": {"rules", "delays", "fixed-delay", "n-samples", "n-tune-seeds", "n-test-seeds",
-               "max-batch", "seed", "smoke-test"},
+               "max-batch", "seed", "smoke-test", "genome-run", "plastic"},
     "benchmark": {"hidden", "pop", "rules", "unroll", "noise", "forgetting", "forget-target", "noise-dist", "n-evals", "repeats", "allow-cpu"},
 }[mode]
 

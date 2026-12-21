@@ -100,6 +100,37 @@ KEEP = ("reached", "trials_to_criterion", "final_acc", "accuracy", "frac_silent_
         "acc_responded", "rate_hidden_hz", "net_abs_dw", "outcomes")
 
 
+PLASTIC_SETS = ("all", "hid_out", "into_out", "upstream")
+
+
+def restrict_plastic(genome, cfg: ExperimentConfig, which: str):
+    """Keep the genome's plastic flags only on a pathway subset:
+    hid_out = hidden → output; into_out = every synapse into outputs; upstream = the rest."""
+    if which == "all":
+        return genome
+    H, NI, N = cfg.genome.n_hidden_max, cfg.n_in, cfg.n_neurons
+    rows = jnp.arange(cfg.n_pre)[:, None]
+    cols = jnp.arange(N)[None, :]
+    into_out = jnp.broadcast_to(cols >= H, (cfg.n_pre, N))
+    hid_out = into_out & (rows >= NI) & (rows < NI + H)
+    mask = {"hid_out": hid_out, "into_out": into_out, "upstream": ~into_out}[which]
+    return genome._replace(plastic=genome.plastic & mask)
+
+
+def make_genome_evaluator(cfg: ExperimentConfig, genome):
+    """As make_evaluator, but every lifetime runs the SAME evolved genome (its own
+    weights if heritable, else drawn per lifetime) — for testing what a rule can learn
+    on a fixed evolved structure."""
+    from .rollout import lifetime
+
+    def one(rp, decay, key):
+        _, m, _ = lifetime(genome, key, cfg, rp=rp, baseline_decay=decay)
+        return {k: m[k] for k in KEEP if k in m}
+
+    over_seeds = jax.vmap(one, in_axes=(None, None, 0))
+    return jax.jit(jax.vmap(over_seeds, in_axes=(0, 0, None)))
+
+
 @functools.lru_cache(maxsize=None)
 def make_evaluator(cfg: ExperimentConfig):
     """jit(rp [S], decay [S], keys [K]) -> {metric: [S, K, ...]}. Seed k fixes both the

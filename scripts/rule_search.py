@@ -39,6 +39,8 @@ from esp import search  # noqa: E402
 from esp.config import load_config, replace, to_dict  # noqa: E402
 from esp.infra.notify import ntfy  # noqa: E402
 
+DEFAULT_CONFIG = "configs/stage1_evidence.yaml"
+
 RULE_SETS = {  # config each rule runs under (D5: forgetting only for perturbation)
     "identity": {"plasticity.forgetting": False},
     "three_factor": {"plasticity.forgetting": False},
@@ -54,7 +56,7 @@ def csv_list(t):
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default="configs/stage1_evidence.yaml")
+    p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("--rules", type=csv_list(str), default=["identity", "three_factor", "perturbation"])
     p.add_argument("--delays", type=csv_list(float), default=[250, 500, 1000, 2000, 4000])
@@ -66,6 +68,11 @@ def parse_args():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--output-dir", default="runs/rule_search")
     p.add_argument("--smoke-test", action="store_true", help="2 samples, 2 seeds, 6 trials, 1 delay")
+    p.add_argument("--genome-run", default=None, metavar="RUN_DIR",
+                   help="search rule params on a FIXED evolved genome: RUN_DIR/best_genome.npz, "
+                        "config from RUN_DIR/config.yaml (+ --set) unless --config is given")
+    p.add_argument("--plastic", default="all", choices=["all", "hid_out", "into_out", "upstream"],
+                   help="with --genome-run: keep plasticity only on this pathway subset")
     return p.parse_args()
 
 
@@ -88,7 +95,16 @@ def main():
         raise SystemExit(f"--fixed-delay {a.fixed_delay} must be one of --delays")
     out = Path(a.output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    base = load_config(a.config, overrides(a.set))
+    genome = None
+    if a.genome_run:
+        from esp.infra.logger import load_genome
+        rd = Path(a.genome_run)
+        cfg_path = a.config if a.config != DEFAULT_CONFIG else rd / "config.yaml"
+        base = load_config(cfg_path, overrides(a.set))
+        genome = search.restrict_plastic(load_genome(rd / "best_genome.npz"), base, a.plastic)
+        print(f"[search] fixed genome {rd} (plastic: {a.plastic})", flush=True)
+    else:
+        base = load_config(a.config, overrides(a.set))
     n_trials = base.task.n_trials
     print(f"[search] devices={jax.devices()} rules={a.rules} delays={a.delays} "
           f"samples={a.n_samples} tune_seeds={a.n_tune_seeds} test_seeds={a.n_test_seeds}", flush=True)
@@ -106,7 +122,8 @@ def main():
         R = results["rules"][rule] = {"space": search.SPACES[rule], "delays": {}}
 
         def run(cfg, rp_, dec_, keys):
-            ev = search.make_evaluator(cfg)
+            ev = (search.make_genome_evaluator(cfg, genome) if genome is not None
+                  else search.make_evaluator(cfg))
             chunk = max(1, min(dec_.shape[0], a.max_batch // keys.shape[0]))
             return search.evaluate(ev, rp_, dec_, keys, chunk)
 
