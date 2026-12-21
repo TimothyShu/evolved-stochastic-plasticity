@@ -34,9 +34,19 @@ def perturb_rule(key, g: Genome, sigma: float) -> Genome:
     return g._replace(rule=jnp.clip(g.rule + sigma * eps, 0.0, 1.0))
 
 
-def perturb_weights(key, g: Genome, sigma: float, w_max: float) -> Genome:
-    w = jnp.clip(g.w + sigma * jax.random.normal(key, g.w.shape), 0.0, w_max)
-    return g._replace(w=w)
+def perturb_weights(key, g: Genome, sigma: float, w_max: float, mode: str = "additive",
+                    prob: float = 1.0) -> Genome:
+    """additive: w + σN clipped to [0, w_max] (Stage 0). multiplicative: w·exp(σN),
+    clipped at w_max only — E[log w] unchanged, no floor. prob < 1: only that fraction
+    of weights is touched (own key fold, so prob = 1 reproduces the Stage 0 stream)."""
+    n = jax.random.normal(key, g.w.shape)
+    if mode == "multiplicative":
+        w_new = jnp.minimum(g.w * jnp.exp(sigma * n), w_max)
+    else:
+        w_new = jnp.clip(g.w + sigma * n, 0.0, w_max)
+    if prob < 1.0:
+        w_new = jnp.where(jax.random.uniform(jax.random.fold_in(key, 0x57), g.w.shape) < prob, w_new, g.w)
+    return g._replace(w=w_new)
 
 
 def perturb_position(key, g: Genome, sigma: float) -> Genome:
@@ -148,7 +158,8 @@ def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> G
 
     g = perturb_rule(k[0], g, ec.rule_sigma * sigma_scale)
     if cfg.genome.inherit_weights:           # non-heritable weights are never mutated
-        g = perturb_weights(k[1], g, ec.weight_sigma * sigma_scale, cfg.plasticity.w_max)
+        g = perturb_weights(k[1], g, ec.weight_sigma * sigma_scale, cfg.plasticity.w_max,
+                            ec.weight_mut_mode, ec.weight_mut_prob)
     g = perturb_position(k[2], g, ec.position_sigma * sigma_scale)
     g = type_flip(k[3], g, cfg, ec.type_flip_prob)
     g = plastic_flip(k[4], g, ec.plastic_flip_prob)

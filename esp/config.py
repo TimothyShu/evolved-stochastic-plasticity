@@ -182,6 +182,13 @@ class EvoConfig:
     n_generations: int = 200
     # Mutation intensities (ported from ctrnn_evo MutationRates)
     weight_sigma: float = 0.1       # only used when genome.inherit_weights
+    # Heritable-weight mutation. "additive" (Stage 0): every weight += σ·N, clipped at 0 —
+    # the same floor ratchet as hard plasticity bounds (identity null, 21 Dec: rates
+    # 15 → 26 Hz in 50 gens), and with σ = 0.1 on ALL ~2000 weights each generation any
+    # tuned configuration is destroyed. "multiplicative": w ← w·exp(σ·N), log-symmetric
+    # (median-preserving, never crosses 0), applied to each weight with prob weight_mut_prob.
+    weight_mut_mode: str = "additive"   # additive | multiplicative
+    weight_mut_prob: float = 1.0        # fraction of weights mutated per generation
     rule_sigma: float = 0.1         # in log/normalised rule-param space
     position_sigma: float = 0.05
     type_flip_prob: float = 0.02
@@ -305,6 +312,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
     ec = cfg.evo
     if ec.edge_ops not in ("coin", "churn"):
         raise ValueError(f"evo.edge_ops must be coin|churn, got {ec.edge_ops!r}")
+    if ec.weight_mut_mode not in ("additive", "multiplicative"):
+        raise ValueError(f"evo.weight_mut_mode must be additive|multiplicative, got {ec.weight_mut_mode!r}")
+    if not 0.0 <= ec.weight_mut_prob <= 1.0:
+        raise ValueError("evo.weight_mut_prob must be in [0, 1]")
     if not 0.0 <= ec.edge_churn <= 1.0:
         raise ValueError(f"evo.edge_churn must be in [0, 1], got {ec.edge_churn}")
     for name in ("edge_frac", "dist_frac", "rate_frac"):

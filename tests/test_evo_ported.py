@@ -243,3 +243,29 @@ def test_resume_matches_uninterrupted_run(tmp_path):
     for a, b in zip(full[2:], resumed):
         assert a["generation"] == b["generation"]
         assert a["max_fitness"] == pytest.approx(b["max_fitness"], rel=1e-5)
+
+
+def test_additive_weight_mutation_ratchets_multiplicative_does_not():
+    """21 Dec: additive σN clipped at 0 drifts weights up (identity null rates 15 → 26 Hz);
+    multiplicative w·exp(σN) keeps the median."""
+    from esp.evo.mutation import perturb_weights
+    g0 = random_genome(jax.random.PRNGKey(20), BASE)
+    def walk(mode, n=50):
+        gg = g0
+        for i in range(n):
+            gg = perturb_weights(jax.random.PRNGKey(100 + i), gg, 0.1, 2.0, mode)
+        return gg
+    w0 = np.asarray(g0.w)
+    add, mul = np.asarray(walk("additive").w), np.asarray(walk("multiplicative").w)
+    assert add.mean() > 1.5 * w0.mean()
+    pos = w0 > 0.05
+    assert abs(np.median(np.log(mul[pos] / w0[pos]))) < 0.1
+    assert np.all(mul >= 0)
+
+
+def test_weight_mut_prob_touches_fraction():
+    from esp.evo.mutation import perturb_weights
+    g0 = random_genome(jax.random.PRNGKey(21), BASE)
+    g1 = perturb_weights(jax.random.PRNGKey(22), g0, 0.2, 2.0, "multiplicative", 0.1)
+    changed = np.asarray(g1.w != g0.w) & (np.asarray(g0.w) > 0)
+    assert 0.07 < changed.sum() / (np.asarray(g0.w) > 0).sum() < 0.13
