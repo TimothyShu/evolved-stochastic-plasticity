@@ -155,6 +155,26 @@ def churn_edges(key, g: Genome, cfg: ExperimentConfig, p: float) -> Genome:
     return g._replace(edge_mask=(g.edge_mask | add) & ~rem, w=jnp.where(add, w_new, g.w))
 
 
+def lattice_churn(key, g: Genome, cfg: ExperimentConfig, p: float, rate: float) -> Genome:
+    """Lattice topology: balanced churn within the LOCAL slots (Poisson(p·E_local) added and
+    removed — local slots are a small minority of the matrix, so uniform churn would
+    propose almost only shortcuts), plus Poisson(rate) shortcut additions and removals,
+    then the hard cap. Shortcut count drifts up under no selection (removal needs one to
+    exist) until the cap or evo.shortcut_frac pushes back."""
+    from ..genome import lattice
+    k = jax.random.split(key, 9)
+    conn = connected(g, cfg)
+    local, short = lattice.local_mask(cfg), lattice.shortcut_mask(cfg)
+    E = jnp.sum(conn & local).astype(jnp.float32)
+    add = lattice.pick_n(k[0], local & ~g.edge_mask, jax.random.poisson(k[1], p * E))
+    rem = lattice.pick_n(k[2], conn & local, jax.random.poisson(k[3], p * E))
+    add = add | lattice.pick_n(k[4], short & ~g.edge_mask, jax.random.poisson(k[5], rate))
+    rem = rem | lattice.pick_n(k[6], conn & short, jax.random.poisson(k[7], rate))
+    w_new = jnp.abs(jax.random.normal(k[8], g.w.shape)) * cfg.genome.w_init_std + 0.01
+    em = lattice.cap_shortcuts(jax.random.fold_in(k[8], 1), (g.edge_mask | add) & ~rem, cfg)
+    return g._replace(edge_mask=em, w=jnp.where(add, w_new, g.w))
+
+
 # ── combined operator ────────────────────────────────────────────────────────
 
 def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> Genome:
@@ -165,7 +185,8 @@ def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> G
     if cfg.genome.inherit_weights:           # non-heritable weights are never mutated
         g = perturb_weights(k[1], g, ec.weight_sigma * sigma_scale, cfg.plasticity.w_max,
                             ec.weight_mut_mode, ec.weight_mut_prob)
-    g = perturb_position(k[2], g, ec.position_sigma * sigma_scale)
+    if cfg.genome.topology != "lattice":   # grid positions are fixed
+        g = perturb_position(k[2], g, ec.position_sigma * sigma_scale)
     g = type_flip(k[3], g, cfg, ec.type_flip_prob)
     g = plastic_flip(k[4], g, ec.plastic_flip_prob)
 
@@ -175,7 +196,9 @@ def mutate(key, g: Genome, cfg: ExperimentConfig, sigma_scale: float = 1.0) -> G
     for i, (p, op) in enumerate(ops):
         do = jax.random.uniform(k[5 + i]) < p
         g = jax.lax.cond(do, lambda g_, kk=k[9 + i], op=op: op(kk, g_, cfg), lambda g_: g_, g)
-    if ec.edge_ops == "churn":
+    if cfg.genome.topology == "lattice":
+        g = lattice_churn(k[13], g, cfg, ec.edge_churn, ec.shortcut_churn)
+    elif ec.edge_ops == "churn":
         g = churn_edges(k[13], g, cfg, ec.edge_churn)
 
     return prune_isolated(g, cfg) if ec.prune_isolated else g

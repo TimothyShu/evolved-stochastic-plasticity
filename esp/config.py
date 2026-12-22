@@ -148,6 +148,23 @@ class GenomeConfig:
     input_to_out: bool = True       # allow direct input → output edges
     out_adaptive: bool = True       # output neurons adaptive (False: Δθ = 0 on outputs)
     out_projects: bool = True       # allow edges FROM output neurons (False: pure readout layer)
+    # Topology prior (Stage 2b, genome/lattice.py). free = any slot (Stage 0–2). lattice =
+    # hidden slots on lattice_layers grids of lattice_side² (n_hidden_max must equal
+    # layers·side²): dense local edges (inputs → layer 0, within-layer and adjacent-layer
+    # neighbours at Chebyshev distance ≤ lattice_radius, last layer → outputs) plus at most
+    # lattice_max_shortcuts forward layer-skipping edges. Outputs never project.
+    topology: str = "free"
+    lattice_layers: int = 3
+    lattice_side: int = 8
+    lattice_radius: int = 1             # 1 = 3×3 neighbourhood
+    lattice_recurrent: bool = True      # within-layer neighbours
+    lattice_feedforward: bool = True    # layer a → a+1 neighbours
+    lattice_feedback: bool = False      # layer a → a−1 neighbours
+    lattice_local_density: float = 0.5  # birth density of hidden↔hidden local slots
+                                        # (input → layer 0 and last layer → outputs use
+                                        #  init_edge_density)
+    lattice_max_shortcuts: int = 96     # hard cap on layer-skipping edges
+    lattice_init_shortcuts: int = 0     # shortcuts at birth (random slots)
     eta_scale: str = "linear"                # linear (Stage 0/1) | log (eta_range must be > 0):
                                              # with soft bounds η must be ≪ B, and a linear gene
                                              # spends almost all its range on η too large to use
@@ -229,6 +246,11 @@ class EvoConfig:
     edge_frac: float = 0.0
     dist_frac: float = 0.0
     rate_frac: float = 0.0          # activity (spike-rate) cost — the act_frac analogue
+    # Lattice topology only: penalty shortcut_frac · n_shortcuts / lattice_max_shortcuts
+    # (so a genome at the cap surrenders shortcut_frac of its fitness), and the expected
+    # number of shortcuts added (and removed) per mutation — local edges churn at edge_churn.
+    shortcut_frac: float = 0.0
+    shortcut_churn: float = 1.0
     # Reference costs. None = derived from the config: mean cost of 64 freshly
     # initialised genomes (so frac reads "fitness surrendered at the starting size",
     # comparable across network sizes). Numbers: Stage 0 values, kept for reproducibility.
@@ -324,6 +346,30 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError("evo.weight_mut_prob must be in [0, 1]")
     if not 0.0 <= ec.edge_churn <= 1.0:
         raise ValueError(f"evo.edge_churn must be in [0, 1], got {ec.edge_churn}")
+    gc = cfg.genome
+    if gc.topology not in ("free", "lattice"):
+        raise ValueError(f"genome.topology must be free|lattice, got {gc.topology!r}")
+    if gc.topology == "lattice":
+        if gc.decoder != "direct":
+            raise ValueError("genome.topology = lattice needs genome.decoder = direct")
+        if gc.lattice_layers < 1 or gc.lattice_side < 1 or gc.lattice_radius < 0:
+            raise ValueError("lattice_layers, lattice_side must be >= 1 and lattice_radius >= 0")
+        if gc.n_hidden_max != gc.lattice_layers * gc.lattice_side ** 2:
+            raise ValueError(f"lattice: n_hidden_max = {gc.n_hidden_max} must equal lattice_layers·"
+                             f"lattice_side² = {gc.lattice_layers * gc.lattice_side ** 2}")
+        if gc.init_hidden_active != gc.n_hidden_max:
+            raise ValueError("lattice: every grid slot is a neuron — init_hidden_active must equal n_hidden_max")
+        if ec.edge_ops != "churn" or ec.add_node_prob or ec.remove_node_prob or ec.prune_isolated:
+            raise ValueError("lattice: needs evo.edge_ops = churn, node ops off and prune_isolated false "
+                             "(the grid is fixed; only edges evolve)")
+        if not 0.0 <= gc.lattice_local_density <= 1.0:
+            raise ValueError("genome.lattice_local_density must be in [0, 1]")
+        if not 0 <= gc.lattice_init_shortcuts <= gc.lattice_max_shortcuts:
+            raise ValueError("genome.lattice_init_shortcuts must be in [0, lattice_max_shortcuts]")
+    elif ec.shortcut_frac:
+        raise ValueError("evo.shortcut_frac only applies to genome.topology = lattice")
+    if ec.shortcut_frac < 0 or ec.shortcut_churn < 0:
+        raise ValueError("evo.shortcut_frac and evo.shortcut_churn must be >= 0")
     for name in ("edge_frac", "dist_frac", "rate_frac"):
         if getattr(ec, name) < 0:
             raise ValueError(f"evo.{name} = {getattr(ec, name)} < 0 would REWARD the cost")

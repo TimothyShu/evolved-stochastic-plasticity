@@ -89,7 +89,8 @@ def adjusted_fitness(f_raw, pop: Genome, cfg: ExperimentConfig, gen: int, metric
     penalty > 1 maps a better network to a more negative score (selection reversed)."""
     ec = cfg.evo
     ramp = _warmup_ramp(gen, ec) * _cycle_ramp(gen, ec)
-    if ramp == 0.0 or (ec.edge_frac == 0.0 and ec.dist_frac == 0.0 and ec.rate_frac == 0.0):
+    if ramp == 0.0 or (ec.edge_frac == 0.0 and ec.dist_frac == 0.0 and ec.rate_frac == 0.0
+                       and ec.shortcut_frac == 0.0):
         return f_raw
     C0_edge, C0_wiring = reference_costs(cfg)
     pen = jnp.zeros_like(f_raw)
@@ -97,6 +98,10 @@ def adjusted_fitness(f_raw, pop: Genome, cfg: ExperimentConfig, gen: int, metric
         pen = pen + ec.edge_frac * jax.vmap(lambda g: edge_count_cost(g, cfg))(pop) / C0_edge
     if ec.dist_frac:
         pen = pen + ec.dist_frac * jax.vmap(lambda g: dist_cost(g, cfg))(pop) / C0_wiring
+    if ec.shortcut_frac and cfg.genome.lattice_max_shortcuts > 0:
+        from ..genome import lattice
+        n_sc = jax.vmap(lambda g: lattice.n_shortcuts(connected(g, cfg), cfg))(pop)
+        pen = pen + ec.shortcut_frac * n_sc / cfg.genome.lattice_max_shortcuts
     if ec.rate_frac:
         if metrics is None or "rate_hz" not in metrics:
             raise ValueError("evo.rate_frac > 0 needs the evaluator's rate_hz metric")
@@ -159,6 +164,11 @@ def collect_stats(gen, fitness, f_raw, metrics, pop: Genome, cfg) -> dict:
         "mean_n_active": float(jnp.mean(jnp.sum(pop.active, axis=-1))),
         "mean_edges": float(jnp.mean(jax.vmap(lambda g: edge_count_cost(g, cfg))(pop))),
     }
+    if cfg.genome.topology == "lattice":
+        from ..genome import lattice
+        n_sc = jax.vmap(lambda g: lattice.n_shortcuts(connected(g, cfg), cfg))(pop)
+        stats["mean_shortcuts"] = float(jnp.mean(n_sc))
+        stats["best_shortcuts"] = float(n_sc[int(jnp.argmax(fitness))])
     for k, v in metrics.items():
         stats[f"mean_{k}"] = float(jnp.mean(v))
     stats.update(rule_stats(pop, fitness, cfg))

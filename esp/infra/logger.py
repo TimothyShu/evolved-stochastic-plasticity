@@ -83,7 +83,9 @@ def make_logger(run_dir: Path, checkpoint_every: int = 50, verbose: bool = True)
                   f"eta {stats.get('mean_eta', float('nan')):.4f}  "
                   f"a- {stats.get('mean_a_minus', float('nan')):.2f}  "
                   f"plastic {stats.get('mean_plastic_frac', float('nan')):.2f}  "
-                  f"({stats['elapsed_s']:.0f}s)", flush=True)
+                  + (f"edges {stats['mean_edges']:.0f}  shortcuts {stats['mean_shortcuts']:.1f}/"
+                     f"{stats['best_shortcuts']:.0f}  " if "mean_shortcuts" in stats else "")
+                  + f"({stats['elapsed_s']:.0f}s)", flush=True)
 
     return callback
 

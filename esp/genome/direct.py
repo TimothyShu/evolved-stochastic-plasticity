@@ -90,6 +90,9 @@ def allowed_edges(cfg: ExperimentConfig):
     (genome.input_to_out = False forbids input → output; out_projects = False forbids
     every edge from an output neuron)."""
     gc = cfg.genome
+    if gc.topology == "lattice":   # local ∪ shortcut slots (global priors applied there)
+        from . import lattice
+        return lattice.allowed(cfg)
     if gc.input_to_out and gc.out_projects:
         return None
     H = gc.n_hidden_max
@@ -161,8 +164,19 @@ def random_genome(key: jax.Array, cfg: ExperimentConfig) -> Genome:
     rule = jnp.concatenate([jax.random.uniform(k[5], (N_LEGACY_RULE,)),
                             jax.random.uniform(k[6], (N_RULE_PARAMS - N_LEGACY_RULE,))])
 
+    if gc.topology == "lattice":   # own key folds: the free-topology streams are untouched
+        from . import lattice
+        position = lattice.positions(cfg)
+        local = lattice.local_mask(cfg)
+        io = jnp.zeros_like(local).at[: cfg.n_in].set(True).at[:, gc.n_hidden_max:].set(True)
+        dens = jnp.where(io, gc.init_edge_density, gc.lattice_local_density)
+        u = jax.random.uniform(jax.random.fold_in(k[4], 0x4C41), (n_pre, N))
+        edge_mask = (local & (u < dens)) | lattice.pick_n(
+            jax.random.fold_in(k[4], 0x5343), lattice.shortcut_mask(cfg), gc.lattice_init_shortcuts)
+
     g = Genome(active, inhib, position, edge_mask, plastic, w, rule)
-    return prune_isolated(g._replace(edge_mask=connected(g, cfg)), cfg)
+    g = g._replace(edge_mask=connected(g, cfg))
+    return g if gc.topology == "lattice" else prune_isolated(g, cfg)
 
 
 # ── decode ───────────────────────────────────────────────────────────────────
