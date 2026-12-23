@@ -58,11 +58,14 @@ def step(
     delta_theta: jnp.ndarray,   # [N] per-spike threshold jump (v_th units); 0 = LIF
     cfg: ALIFConfig,
     dt: float,
+    i_ext: jnp.ndarray | None = None,   # [N] extra input this step (exploration noise)
 ) -> tuple[ALIFState, jnp.ndarray]:
     alpha = math.exp(-dt / cfg.tau_m)
     rho = math.exp(-dt / cfg.tau_a)
 
     v = alpha * state.v + pre @ w
+    if i_ext is not None:
+        v = v + i_ext
     thr = cfg.v_th + state.a
     z = ((v >= thr) & (state.ref == 0) & active).astype(jnp.float32)
     v = v - z * thr

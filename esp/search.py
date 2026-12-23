@@ -47,6 +47,13 @@ SPACES: dict[str, dict[str, tuple[float, float]]] = {
         "tau_prior": (2e3, 1e6),        # forgetting τ (lifetime ≈ 500–1200 s)
         "baseline_trials": (2.0, 50.0),
     },
+    "node_perturbation": {
+        "tau_pre": (10.0, 200.0),
+        "tau_post": (50.0, 2000.0),     # ⟨z⟩ window (np_signal deviation only)
+        "tau_elig": (50.0, 10000.0),
+        "eta": (1e-5, 1e-1),
+        "baseline_trials": (2.0, 50.0),
+    },
     "stdp": {
         "tau_pre": (10.0, 200.0),
         "tau_post": (10.0, 200.0),

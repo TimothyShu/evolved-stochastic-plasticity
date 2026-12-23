@@ -6,6 +6,7 @@
 #
 # Job-spec params:
 #   mode:   evolve (default) | benchmark | search (Stage 1 rule meta-param search)
+#           | npcheck (hand-set rule on fixed random networks, scripts/diag/np_check.py)
 #   config: base YAML — passed as --config, not flattened: esp configs are nested.
 #           Empty = per-mode default (evolve/benchmark: configs/stage0_reflex.yaml,
 #           search: configs/stage1_evidence.yaml).
@@ -34,7 +35,8 @@ case "$MODE" in
     evolve)    SCRIPT=scripts/run_experiment.py ;;
     benchmark) SCRIPT=scripts/benchmark.py ;;
     search)    SCRIPT=scripts/rule_search.py ;;
-    *) echo "[run.sh] unknown mode '$MODE' (evolve|benchmark|search)"; exit 2 ;;
+    npcheck)   SCRIPT=scripts/diag/np_check.py ;;
+    *) echo "[run.sh] unknown mode '$MODE' (evolve|benchmark|search|npcheck)"; exit 2 ;;
 esac
 
 readarray -t ARGS < <(MODE="$MODE" python3 - <<'PY'
@@ -53,10 +55,13 @@ ACCEPTS = {
                "final-evals"},
     "search": {"rules", "delays", "fixed-delay", "n-samples", "n-tune-seeds", "n-test-seeds",
                "max-batch", "seed", "smoke-test", "genome-run", "plastic"},
+    "npcheck": {"rule", "etas", "tau-elig", "tau-pre", "tau-post", "baseline-trials", "nets",
+                "trials", "seed", "sigmas"},
     "benchmark": {"hidden", "pop", "rules", "unroll", "noise", "forgetting", "forget-target", "noise-dist", "n-evals", "repeats", "allow-cpu"},
 }[mode]
 
-default_cfg = "configs/stage1_evidence.yaml" if mode == "search" else "configs/stage0_reflex.yaml"
+default_cfg = {"search": "configs/stage1_evidence.yaml",
+               "npcheck": "configs/stage2_test.yaml"}.get(mode, "configs/stage0_reflex.yaml")
 out = ["--config", params.pop("config", "") or default_cfg]
 sets = shlex.split(params.pop("set", ""))
 # Form toggles that are config keys, not script flags (empty = keep the config's value).
@@ -66,9 +71,9 @@ TOGGLES = {"bounds": "plasticity.bounds", "edge-ops": "evo.edge_ops",
            "penalty-warmup-gens": "evo.penalty_warmup_gens"}
 for name, key in TOGGLES.items():
     v = str(params.pop(name, "") or "").strip()
-    if v and mode in ("evolve", "search"):
+    if v and mode in ("evolve", "search", "npcheck"):
         sets.append(f"{key}={v.lower() if v.lower() in ('true', 'false') else v}")
-if mode in ("evolve", "search"):
+if mode in ("evolve", "search", "npcheck"):
     for kv in sets:
         out += ["--set", kv]
 elif sets:
@@ -88,7 +93,7 @@ PY
 )
 
 if [ -n "${FORGE_RUN_DIR:-}" ]; then
-    if [ "$MODE" = evolve ] || [ "$MODE" = search ]; then
+    if [ "$MODE" = evolve ] || [ "$MODE" = search ] || [ "$MODE" = npcheck ]; then
         ARGS+=(--output-dir "$FORGE_RUN_DIR")
     else
         ARGS+=(--out "$FORGE_RUN_DIR/bench.csv")

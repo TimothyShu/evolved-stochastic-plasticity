@@ -56,6 +56,7 @@ class IOConfig:
 @dataclass(frozen=True)
 class PlasticityConfig:
     rule: str = "identity"      # identity | three_factor | stdp (pure) | perturbation (noise-credit)
+                                # | node_perturbation (neuron-noise credit, Fiete & Seung 2006)
     w_max: float = 2.0          # weight-magnitude ceiling (units of v_th jump per spike)
     # Learning-update bounds. hard: w <- clip(w + Δw, 0, w_max). With Dale-signed (≥ 0)
     # weights and zero-mean Δw this ratchets upward whenever w ≲ sd(Δw) (truncated
@@ -87,6 +88,13 @@ class PlasticityConfig:
     # Kick distribution for all per-step weight noise (see esp/noise.py):
     # rademacher = packed ±1, ~free; gaussian = exact normal, ~10× the cost on CPU.
     noise_dist: str = "rademacher"
+    # node_perturbation: every neuron gets an exploratory input current np_sigma·√dt·ξ_j(t)
+    # (ξ ~ N(0,1), v_th units per √ms). Eligibility pairs filtered presynaptic activity with
+    # the post neuron's own exploration signal — np_signal "noise": ξ_j itself (exact node
+    # perturbation); "deviation": z_j − ⟨z_j⟩, its spikes minus their running mean over
+    # τ_post (Miconi 2017 style: no access to the noise needed). Local; δ is the only global.
+    np_sigma: float = 0.0
+    np_signal: str = "noise"
 
 
 @dataclass(frozen=True)
@@ -422,8 +430,20 @@ def check_dt(cfg: ExperimentConfig) -> None:
     if (al.delta_theta or 0.0) < 0 or (al.beta or 0.0) < 0:
         raise ValueError("adaptation strength must be >= 0")
     pc = cfg.plasticity
-    if pc.rule not in ("identity", "three_factor", "stdp", "perturbation"):
-        raise ValueError(f"plasticity.rule '{pc.rule}' not in (identity, three_factor, stdp, perturbation)")
+    if pc.rule not in ("identity", "three_factor", "stdp", "perturbation", "node_perturbation"):
+        raise ValueError(f"plasticity.rule '{pc.rule}' not in (identity, three_factor, stdp, "
+                         "perturbation, node_perturbation)")
+    if pc.np_signal not in ("noise", "deviation"):
+        raise ValueError("plasticity.np_signal must be noise|deviation")
+    if pc.np_sigma < 0:
+        raise ValueError("plasticity.np_sigma must be >= 0")
+    if pc.rule == "node_perturbation":
+        if pc.forgetting:
+            raise ValueError("node_perturbation explores through neuron noise: plasticity.forgetting must be false")
+        if pc.np_signal == "noise" and pc.np_sigma == 0:
+            raise ValueError("node_perturbation with np_signal noise needs plasticity.np_sigma > 0")
+    elif pc.np_sigma:
+        raise ValueError("plasticity.np_sigma only applies to rule node_perturbation")
     if pc.rule == "perturbation":
         noisy = pc.forgetting and (pc.noise_mode == "matched" or pc.noise_sigma > 0)
         if not noisy:

@@ -91,7 +91,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     env_interval = cfg.dt * cfg.task.substeps                  # forgetting step (ms)
     perturb = pc.rule == "perturbation"
     # Per-substep plasticity only for spike-driven rules (and legacy fixed noise).
-    substep_learns = pc.rule in ("three_factor", "stdp") or noisy
+    substep_learns = pc.rule in ("three_factor", "stdp", "node_perturbation") or noisy
+    node_noisy = pc.rule == "node_perturbation" and pc.np_sigma > 0
     n_out = cfg.genome.n_out
 
     k_dec, k_env, k_run = jax.random.split(key, 3)
@@ -113,12 +114,17 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         pre = jnp.concatenate([x, c.neuron.z])
         # Dale sign applied to the spike vector: (pre ⊙ s)·W = pre·(diag(s) W).
         # Exact (±1 products), and the matvec streams W directly — no signed copy.
+        if node_noisy:   # own key fold: other rules' streams are untouched
+            xi = jax.random.normal(jax.random.fold_in(k_noise, 0x4E50), (cfg.n_neurons,))
+            i_ext = pc.np_sigma * jnp.sqrt(cfg.dt) * xi
+        else:
+            xi = i_ext = None
         neuron, z = alif.step(c.neuron, pre * ph.sign_pre, c.w, ph.active, ph.delta_theta,
-                              cfg.alif, cfg.dt)
+                              cfg.alif, cfg.dt, i_ext)
 
         if substep_learns:
             noise = noise_mod.sample(k_noise, c.w.shape, pc.noise_dist) if noisy else None
-            traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg)
+            traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg, xi)
             w = plasticity.apply(c.w, dw, ph.plastic_mask, cfg, B)
         else:
             traces, w = c.traces, c.w

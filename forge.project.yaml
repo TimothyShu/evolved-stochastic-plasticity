@@ -5,7 +5,7 @@ name: esp
 description: evolved-stochastic-plasticity — evolved SNN structure + online three-factor plasticity
 venv: ~/jax-env
 params:
-  - {name: mode,          type: enum,  choices: [evolve, benchmark, search], default: evolve}
+  - {name: mode,          type: enum,  choices: [evolve, benchmark, search, npcheck], default: evolve}
   - {name: config,        type: str,   default: "", help: "empty = per-mode default (search: configs/stage1_evidence.yaml, else stage0_reflex)"}
   - {name: set,           type: str,   default: "", help: "dotted overrides, space-separated: plasticity.rule=three_factor evo.n_evals=8"}
   # evolve mode
@@ -13,7 +13,7 @@ params:
   - {name: n-generations, type: int,   default: 200}
   - {name: n-evals,       type: int,   default: 4,   help: "lifetimes per fitness estimate"}
   - {name: pop-size,      type: int,   default: 256}
-  - {name: rule,          type: enum,  choices: [identity, three_factor, stdp, perturbation], default: identity}
+  - {name: rule,          type: enum,  choices: [identity, three_factor, stdp, perturbation, node_perturbation], default: identity}
   - {name: seed,          type: int,   default: 0}
   - {name: smoke-test,    type: bool,  default: false}
   # evolution toggles (ported ctrnn_lattice_evo fixes) — empty = config value
@@ -36,6 +36,11 @@ params:
   - {name: genome-run,    type: str,   default: "", help: "search: run dir of an evolved genome to search rule params on (fixed structure)"}
   - {name: plastic,       type: enum,  choices: ["", all, hid_out, into_out, upstream], default: "", help: "search with genome-run: plastic pathway subset"}
   - {name: max-batch,     type: int,   default: 1024, help: "search: lifetimes per device call"}
+  # npcheck mode (hand-set rule on fixed random networks; uses rule, seed, set)
+  - {name: etas,          type: str,   default: "1e-4,3e-4,1e-3,3e-3,1e-2", help: "npcheck: learning rates"}
+  - {name: tau-elig,      type: str,   default: "500,2000", help: "npcheck: eligibility taus (ms)"}
+  - {name: sigmas,        type: str,   default: "", help: "npcheck: np_sigma values (node_perturbation)"}
+  - {name: nets,          type: int,   default: 32,  help: "npcheck: random networks per cell"}
   # benchmark mode (Stage 0 gate)
   - {name: hidden,        type: str,   default: "64,256,512", help: "benchmark: hidden sizes"}
   - {name: pop,           type: str,   default: "256,1024,4096", help: "benchmark: population sizes"}

@@ -37,6 +37,17 @@ stdp          Pure pair-based STDP — no eligibility trace, no third factor:
               trace (~τ_elig/dt pairings), stdp to each step's pairings.
               Net drift for uncorrelated firing ∝ τ_pre − a_minus·τ_post, so additive
               STDP is stable only if a_minus·τ_post > τ_pre (Song et al. 2000).
+node_perturbation  Neuron-noise reinforcement (Fiete & Seung 2006; Miconi 2017). The rollout
+              adds σ·√dt·ξ_j(t) to each neuron's membrane input; per substep
+                  x_pre <- d_pre·x_pre + pre            (filtered presynaptic activity)
+                  d_j    = ξ_j            (np_signal noise)   or
+                           z_j − ⟨z_j⟩    (np_signal deviation; ⟨z⟩ = EMA over τ_post)
+                  e     <- d_e·e + x_pre ⊗ d
+                  dw     = η·m·e
+              With δ = r − r̄, E[δ·e_ij] follows ∂R/∂w_ij: credit goes to synapses whose
+              post neuron's exploratory deviation co-occurred with better-than-expected
+              reward, and averages out for neurons that did not affect the outcome.
+              Every term is local to the synapse except the broadcast δ.
 perturbation  Weight-perturbation reinforcement (REINFORCE; Williams 1992, Seung 2003).
               The forgetting noise doubles as exploration. Per env step k (Δ = dt·substeps):
                   w += η·δ_k·n            credit perturbations in effect during step k
@@ -76,7 +87,7 @@ class Traces(NamedTuple):
     elig: jnp.ndarray     # [n_pre, N]  (shape (0, 0) for identity: nothing carried)
 
 
-RULES = ("identity", "three_factor", "stdp", "perturbation")
+RULES = ("identity", "three_factor", "stdp", "perturbation", "node_perturbation")
 
 
 def _stdp_term(x_pre, x_post, pre, post, rp: RuleParams):
@@ -98,7 +109,8 @@ def init_traces(cfg: ExperimentConfig) -> Traces:
     return Traces(
         x_pre=jnp.zeros(cfg.n_pre, jnp.float32),
         x_post=jnp.zeros(cfg.n_neurons, jnp.float32),
-        elig=jnp.zeros((cfg.n_pre, cfg.n_neurons), jnp.float32) if rule == "three_factor" else empty,
+        elig=(jnp.zeros((cfg.n_pre, cfg.n_neurons), jnp.float32)
+              if rule in ("three_factor", "node_perturbation") else empty),
     )
 
 
@@ -111,6 +123,7 @@ def update(
     noise: jnp.ndarray | None,  # [n_pre, N] standard normal, or None
     rp: RuleParams,
     cfg: ExperimentConfig,
+    node_noise: jnp.ndarray | None = None,   # [N] ξ this step (node_perturbation)
 ) -> tuple[Traces, jnp.ndarray]:
     rule = cfg.plasticity.rule
     if rule in ("identity", "perturbation"):   # perturbation learns per env step (credit_noise)
@@ -121,6 +134,14 @@ def update(
         x_pre, x_post = d_pre * traces.x_pre, d_post * traces.x_post   # decayed to now
         stdp = _stdp_term(x_pre, x_post, pre, post, rp)
         traces = Traces(x_pre=x_pre + pre, x_post=x_post + post, elig=d_e * traces.elig + stdp)
+        dw = rp.eta * modulator * traces.elig
+    elif rule == "node_perturbation":
+        dt = cfg.dt
+        d_pre, d_post, d_e = (jnp.exp(-dt / t) for t in (rp.tau_pre, rp.tau_post, rp.tau_elig))
+        x_pre = d_pre * traces.x_pre + pre
+        mean = d_post * traces.x_post + (1.0 - d_post) * post    # ⟨z⟩, spikes per step
+        dev = node_noise if cfg.plasticity.np_signal == "noise" else post - mean
+        traces = Traces(x_pre=x_pre, x_post=mean, elig=d_e * traces.elig + jnp.outer(x_pre, dev))
         dw = rp.eta * modulator * traces.elig
     elif rule == "stdp":
         dt = cfg.dt
