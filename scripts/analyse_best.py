@@ -42,6 +42,8 @@ p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
 p.add_argument("--from-state", default=None, metavar="NPZ",
                help="take the best genome of a training-state checkpoint (e.g. checkpoints/"
                     "state_gen_000050.npz) instead of best_genome.npz")
+p.add_argument("--from-trial", type=int, default=0,
+               help="margin / position split: only decisions from this trial on (learned phase)")
 p.add_argument("--only-transfer", action="store_true",
                help="skip the genome table and ablations; print evolved accuracy (+ by margin)")
 a = p.parse_args()
@@ -74,10 +76,19 @@ def by_margin(c, gg, keys):
         act = jnp.arange(S)[None, :] >= S - e.n_active[:, None]
         nR = jnp.sum(jnp.where(act, e.sides, 0), 1)
         margin = jnp.abs(2 * nR - e.n_active)
-        return e.last_end, margin, e.last_correct, e.n_active, m["outcomes"]
-    end, margin, corr, nact, out = [np.asarray(x) for x in jax.jit(jax.vmap(one))(keys)]
-    sel = end.astype(bool)
-    mg, cr, na = margin[sel], corr[sel], nact[sel]
+        # position of the minority cue among the active ones (0 = first active, k−1 = last);
+        # meaningful for margin-1 trials with a single minority cue (k = 3)
+        maj = (2 * nR > e.n_active).astype(jnp.int32)
+        is_min = act & (e.sides != maj[:, None])
+        first_act = S - e.n_active
+        pos = jnp.argmax(is_min, 1) - first_act
+        return e.last_end, margin, e.last_correct, e.n_active, m["outcomes"], pos
+    end, margin, corr, nact, out, pos = [np.asarray(x) for x in jax.jit(jax.vmap(one))(keys)]
+    trial_idx = np.cumsum(end, 1) - end            # trial number of each decision step
+    sel = end.astype(bool) & (trial_idx >= a.from_trial)
+    mg, cr, na, ps = margin[sel], corr[sel], nact[sel], pos[sel]
+    if a.from_trial:
+        print(f"(margin and position splits: decisions from trial {a.from_trial} on)")
     print(f"accuracy {out.mean():.3f}  final {out[:, -c.task.final_window:].mean():.3f}  "
           f"curve " + " ".join(f"{x:.2f}" for x in out[:, :(out.shape[1] // 10) * 10]
                                  .reshape(len(out), -1, 10).mean((0, 2))))
@@ -88,6 +99,13 @@ def by_margin(c, gg, keys):
             if msk.sum():
                 row.append(f"margin {mm}: {cr[msk].mean():.2f} (n={int(msk.sum())})")
         print("  " + "  ".join(row))
+        if k == 3:   # 2–1 trials by where the single minority cue sat
+            r2 = ["      2–1 by minority position:"]
+            for q, name in enumerate(("first", "middle", "last")):
+                msk = (na == 3) & (mg == 1) & (ps == q)
+                if msk.sum():
+                    r2.append(f"{name} {cr[msk].mean():.2f} (n={int(msk.sum())})")
+            print("  ".join(r2))
 
 
 if a.only_transfer:
