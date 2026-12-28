@@ -79,6 +79,11 @@ class RuleParams(NamedTuple):
     eta: jnp.ndarray
     a_minus: jnp.ndarray
     tau_prior: jnp.ndarray   # forgetting time constant (used iff cfg.plasticity.forgetting)
+    # metaplasticity (used iff cfg.plasticity.meta; see esp/meta.py). Defaults = neutral.
+    k_r: jnp.ndarray = 0.0      # log-step gain on the neuron's reward-when-active rate r̄_j
+    k_s: jnp.ndarray = 0.0      # log-step gain on global surprise S = EMA|δ|
+    tau_r: jnp.ndarray = 20.0   # r̄_j EMA time constant (trials)
+    tau_s: jnp.ndarray = 20.0   # S EMA time constant (trials)
 
 
 class Traces(NamedTuple):
@@ -124,6 +129,7 @@ def update(
     rp: RuleParams,
     cfg: ExperimentConfig,
     node_noise: jnp.ndarray | None = None,   # [N] ξ this step (node_perturbation)
+    post_gain: jnp.ndarray | None = None,    # [N] per-post-neuron step multiplier (metaplasticity)
 ) -> tuple[Traces, jnp.ndarray]:
     rule = cfg.plasticity.rule
     if rule in ("identity", "perturbation"):   # perturbation learns per env step (credit_noise)
@@ -135,6 +141,8 @@ def update(
         stdp = _stdp_term(x_pre, x_post, pre, post, rp)
         traces = Traces(x_pre=x_pre + pre, x_post=x_post + post, elig=d_e * traces.elig + stdp)
         dw = rp.eta * modulator * traces.elig
+        if post_gain is not None:
+            dw = dw * post_gain[None, :]
     elif rule == "node_perturbation":
         dt = cfg.dt
         d_pre, d_post, d_e = (jnp.exp(-dt / t) for t in (rp.tau_pre, rp.tau_post, rp.tau_elig))
@@ -143,6 +151,8 @@ def update(
         dev = node_noise if cfg.plasticity.np_signal == "noise" else post - mean
         traces = Traces(x_pre=x_pre, x_post=mean, elig=d_e * traces.elig + jnp.outer(x_pre, dev))
         dw = rp.eta * modulator * traces.elig
+        if post_gain is not None:
+            dw = dw * post_gain[None, :]
     elif rule == "stdp":
         dt = cfg.dt
         d_pre, d_post = jnp.exp(-dt / rp.tau_pre), jnp.exp(-dt / rp.tau_post)

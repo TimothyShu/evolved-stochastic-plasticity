@@ -40,8 +40,10 @@ import jax.numpy as jnp
 from ..config import ExperimentConfig, adaptation_jump
 from ..plasticity import RuleParams
 
-N_RULE_PARAMS = 6   # tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior — normalised to [0, 1]
+N_RULE_PARAMS = 10  # tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r,
+                    # tau_s — normalised to [0, 1]
 N_LEGACY_RULE = 5   # genes that existed before tau_prior; their RNG streams are kept unchanged
+N_PRE_META = 6      # genes that existed before metaplasticity (own streams, likewise)
 
 
 class Genome(NamedTuple):
@@ -162,7 +164,9 @@ def random_genome(key: jax.Array, cfg: ExperimentConfig) -> Genome:
     # tau_prior gene from the (previously unused) k[6], so the first five genes —
     # and every pre-forgetting run — are bit-identical to before.
     rule = jnp.concatenate([jax.random.uniform(k[5], (N_LEGACY_RULE,)),
-                            jax.random.uniform(k[6], (N_RULE_PARAMS - N_LEGACY_RULE,))])
+                            jax.random.uniform(k[6], (N_PRE_META - N_LEGACY_RULE,)),
+                            jax.random.uniform(jax.random.fold_in(k[6], 0x4D45),
+                                               (N_RULE_PARAMS - N_PRE_META,))])
 
     if gc.topology == "lattice":   # own key folds: the free-topology streams are untouched
         from . import lattice
@@ -197,7 +201,12 @@ def decode_rule(rule: jnp.ndarray, cfg: ExperimentConfig) -> RuleParams:
            else gc.eta_range[0] + u[3] * (gc.eta_range[1] - gc.eta_range[0]))
     a_minus = 2.0 * u[4]
     tau_prior = jnp.maximum(_log_interp(u[5], *gc.tau_prior_range), floor)
-    return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior)
+    if u.shape[-1] < N_RULE_PARAMS:   # genome saved before metaplasticity genes existed
+        return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior)
+    klo, khi = gc.meta_k_range
+    k_r, k_s = klo + u[6] * (khi - klo), klo + u[7] * (khi - klo)
+    tau_r, tau_s = _log_interp(u[8], *gc.meta_tau_range), _log_interp(u[9], *gc.meta_tau_range)
+    return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r, tau_s)
 
 
 def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:

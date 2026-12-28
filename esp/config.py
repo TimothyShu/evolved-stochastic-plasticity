@@ -95,6 +95,14 @@ class PlasticityConfig:
     # τ_post (Miconi 2017 style: no access to the noise needed). Local; δ is the only global.
     np_sigma: float = 0.0
     np_signal: str = "noise"
+    # Metaplasticity (Stage 3, esp/meta.py): each post neuron j scales its own step,
+    #   η_j = η · exp(clip(k_s·S − k_r·(r̄_j − ½), ±meta_log_gain_max)),
+    # r̄_j = reward rate weighted by j's own spikes per trial (EMA over tau_r trials),
+    # S = EMA|δ| (tau_s trials). k_r, k_s, tau_r, tau_s are evolved rule genes. Local:
+    # each neuron uses only its own spike count and the two broadcast signals r, δ.
+    # k_r > 0 = consolidate when firing is rewarded, explore when it is not.
+    meta: bool = False
+    meta_log_gain_max: float = 4.0
 
 
 @dataclass(frozen=True)
@@ -145,6 +153,8 @@ class GenomeConfig:
     # Evolved plasticity time constants are clipped to >= tau_floor_factor·dt
     tau_floor_factor: float = 10.0
     tau_trace_range: tuple = (10.0, 200.0)   # pre/post trace taus (ms)
+    meta_k_range: tuple = (-4.0, 4.0)        # k_r, k_s (linear; signed so evolution picks the sign)
+    meta_tau_range: tuple = (2.0, 100.0)     # tau_r, tau_s in trials (log)
     tau_elig_range: tuple = (20.0, 2000.0)   # eligibility trace tau (ms)
     eta_range: tuple = (0.0, 0.05)           # learning rate
     # Initial fraction of synapses flagged plastic (1.0 = all, Stage 0–2 default). < 1 lets
@@ -444,6 +454,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
             raise ValueError("node_perturbation with np_signal noise needs plasticity.np_sigma > 0")
     elif pc.np_sigma:
         raise ValueError("plasticity.np_sigma only applies to rule node_perturbation")
+    if pc.meta and pc.rule not in ("three_factor", "node_perturbation"):
+        raise ValueError("plasticity.meta needs rule three_factor or node_perturbation")
+    if pc.meta_log_gain_max <= 0:
+        raise ValueError("plasticity.meta_log_gain_max must be > 0")
     if pc.rule == "perturbation":
         noisy = pc.forgetting and (pc.noise_mode == "matched" or pc.noise_sigma > 0)
         if not noisy:

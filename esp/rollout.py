@@ -24,7 +24,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from . import io, metrics as lmetrics, neuromod, noise as noise_mod, plasticity, tasks
+from . import io, meta as meta_mod, metrics as lmetrics, neuromod, noise as noise_mod, plasticity, tasks
 from .config import ExperimentConfig
 from .genome import Genome, decode
 from .substrate import alif
@@ -50,6 +50,7 @@ class Carry(NamedTuple):
     # trial tasks (zero-size for single-trial tasks)
     outcomes: jnp.ndarray     # [n_trials] 0/1 per completed trial
     trial_idx: jnp.ndarray    # int32, trials completed so far
+    meta: meta_mod.MetaState  # per-neuron metaplasticity state (inert unless plasticity.meta)
 
 
 def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
@@ -93,6 +94,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     # Per-substep plasticity only for spike-driven rules (and legacy fixed noise).
     substep_learns = pc.rule in ("three_factor", "stdp", "node_perturbation") or noisy
     node_noisy = pc.rule == "node_perturbation" and pc.np_sigma > 0
+    use_meta = pc.meta and trial
     n_out = cfg.genome.n_out
 
     k_dec, k_env, k_run = jax.random.split(key, 3)
@@ -124,7 +126,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
 
         if substep_learns:
             noise = noise_mod.sample(k_noise, c.w.shape, pc.noise_dist) if noisy else None
-            traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg, xi)
+            traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg, xi,
+                                           c.meta.gain if use_meta else None)
             w = plasticity.apply(c.w, dw, ph.plastic_mask, cfg, B)
         else:
             traces, w = c.traces, c.w
@@ -132,6 +135,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         readout = io.update_readout(c.readout, z[-n_out:], cfg)
         c = c._replace(neuron=neuron, w=w, traces=traces, readout=readout, key=k_next,
                        n_spikes=c.n_spikes + jnp.sum(z), step_out=c.step_out + z[-n_out:])
+        if use_meta:
+            c = c._replace(meta=c.meta._replace(cnt=c.meta.cnt + z))
         return c, (z if full else None)
 
     def forget_step(c: Carry) -> Carry:
@@ -157,7 +162,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         sel = lambda new, old: jax.tree_util.tree_map(lambda n, o: jnp.where(start, n, o), new, old)
         return c._replace(neuron=sel(alif.init_state(cfg.n_neurons), c.neuron),
                           readout=sel(jnp.zeros(n_out, jnp.float32), c.readout),
-                          traces=sel(fresh_tr, c.traces))
+                          traces=sel(fresh_tr, c.traces),
+                          meta=meta_mod.reset_trial(c.meta, start) if use_meta else c.meta)
 
     def env_step(c: Carry, _):
         if trial:
@@ -179,6 +185,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
             ev = task.events(env_state, cfg)
             mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,
                                                  baseline_decay)
+            if use_meta:   # m = δ on the event step
+                c = c._replace(meta=meta_mod.on_event(c.meta, ev.reward_event, reward, m, ph.rp,
+                                                      pc.meta_log_gain_max))
             i = jnp.minimum(c.trial_idx, n_trials - 1)
             outcomes = c.outcomes.at[i].set(jnp.where(ev.end, ev.correct, c.outcomes[i]))
             c = c._replace(outcomes=outcomes, trial_idx=c.trial_idx + ev.end.astype(jnp.int32))
@@ -210,6 +219,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         readout=jnp.zeros(n_out, jnp.float32), step_out=jnp.zeros(n_out, jnp.float32), key=k_run,
         ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32), out_total=zero,
         outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
+        meta=meta_mod.init(cfg.n_neurons),
     )
     c, ys = jax.lax.scan(env_step, c0, None, length=horizon)
 
@@ -239,6 +249,10 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         })
         if hasattr(task, "summary"):
             metrics.update(task.summary(c.env_state, cfg))
+        if use_meta:   # end-of-lifetime state: did steps shrink once learning succeeded?
+            g = meta_mod.gain(c.meta, ph.rp, pc.meta_log_gain_max)
+            metrics.update({"meta_gain_mean": jnp.sum(jnp.where(ph.active, g, 0.0)) / n_active,
+                            "meta_S": c.meta.S})
     if record:
         return fitness, metrics, (ph, c), ys
     return fitness, metrics, (ph, c)

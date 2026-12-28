@@ -50,9 +50,21 @@ def save_genome(path: str | Path, g: Genome) -> None:
     np.savez(path, **{f: np.asarray(getattr(g, f)) for f in Genome._fields})
 
 
+def _pad_rule(rule):
+    """Genomes saved before the metaplasticity genes: pad with ½ (k_r = k_s = 0 for a
+    symmetric range; irrelevant unless plasticity.meta)."""
+    from ..genome.direct import N_RULE_PARAMS
+    n = rule.shape[-1]
+    if n >= N_RULE_PARAMS:
+        return rule
+    pad = jnp.full(rule.shape[:-1] + (N_RULE_PARAMS - n,), 0.5, rule.dtype)
+    return jnp.concatenate([rule, pad], -1)
+
+
 def load_genome(path: str | Path) -> Genome:
     with np.load(path) as z:
-        return Genome(*(jnp.asarray(z[f]) for f in Genome._fields))
+        g = Genome(*(jnp.asarray(z[f]) for f in Genome._fields))
+    return g._replace(rule=_pad_rule(g.rule))
 
 
 def append_history(run_dir: Path, stats: dict) -> None:
@@ -83,6 +95,9 @@ def make_logger(run_dir: Path, checkpoint_every: int = 50, verbose: bool = True)
                   f"eta {stats.get('mean_eta', float('nan')):.4f}  "
                   f"a- {stats.get('mean_a_minus', float('nan')):.2f}  "
                   f"plastic {stats.get('mean_plastic_frac', float('nan')):.2f}  "
+                  + (f"k_r {stats['mean_k_r']:+.2f}  k_s {stats['mean_k_s']:+.2f}  "
+                     f"tau_r {stats['mean_tau_r']:.0f}  tau_s {stats['mean_tau_s']:.0f}  "
+                     if stats.get("meta") else "")
                   + (f"edges {stats['mean_edges']:.0f}  shortcuts {stats['mean_shortcuts']:.1f}/"
                      f"{stats['best_shortcuts']:.0f}  " if "mean_shortcuts" in stats else "")
                   + f"({stats['elapsed_s']:.0f}s)", flush=True)
@@ -100,6 +115,7 @@ def save_training_state(path, pop: Genome, fitness, f_raw, key, generation: int)
 def load_training_state(path, cfg: ExperimentConfig):
     with np.load(path) as z:
         pop = Genome(*(jnp.asarray(z[_POP + f]) for f in Genome._fields))
+        pop = pop._replace(rule=_pad_rule(pop.rule))
         return (pop, jnp.asarray(z["fitness"]), jnp.asarray(z["f_raw"]),
                 jnp.asarray(z["rng_key"]), int(z["generation"]))
 
