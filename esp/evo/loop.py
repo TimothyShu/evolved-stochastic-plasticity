@@ -148,7 +148,7 @@ def rule_stats(pop: Genome, fitness, cfg: ExperimentConfig) -> dict:
     for name, v in [("eta", rp.eta), ("a_minus", rp.a_minus), ("tau_elig", rp.tau_elig),
                     ("tau_pre", rp.tau_pre), ("tau_post", rp.tau_post), ("tau_prior", rp.tau_prior),
                     ("k_r", rp.k_r), ("k_s", rp.k_s), ("tau_r", rp.tau_r), ("tau_s", rp.tau_s),
-                    ("gamma", rp.gamma), ("tau_c", rp.tau_c), ("kappa", rp.kappa),
+                    ("gamma", rp.gamma), ("tau_c", rp.tau_c), ("kappa", rp.kappa), ("k_da", rp.k_da),
                     ("plastic_frac", pf)]:
         out[f"mean_{name}"] = float(jnp.mean(v))
         out[f"best_{name}"] = float(v[b])
@@ -168,6 +168,8 @@ def collect_stats(gen, fitness, f_raw, metrics, pop: Genome, cfg) -> dict:
     }
     if cfg.plasticity.meta:
         stats["meta"] = cfg.plasticity.meta_signal
+    if cfg.neuromod.kind == "dopamine":
+        stats["dopamine"] = True
     if cfg.genome.topology == "lattice":
         from ..genome import lattice
         n_sc = jax.vmap(lambda g: lattice.n_shortcuts(connected(g, cfg), cfg))(pop)

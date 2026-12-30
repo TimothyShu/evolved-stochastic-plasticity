@@ -40,8 +40,9 @@ import jax.numpy as jnp
 from ..config import ExperimentConfig, adaptation_jump
 from ..plasticity import RuleParams
 
-N_RULE_PARAMS = 13  # tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r,
-                    # tau_s, gamma, tau_c, kappa — normalised to [0, 1]
+N_RULE_PARAMS = 14  # tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r,
+                    # tau_s, gamma, tau_c, kappa, k_da — normalised to [0, 1]
+N_PRE_DA = 13       # genes that existed before k_da (own streams)
 N_PRE_SNR = 10      # genes that existed before the credit_snr genes (own streams)
 N_LEGACY_RULE = 5   # genes that existed before tau_prior; their RNG streams are kept unchanged
 N_PRE_META = 6      # genes that existed before metaplasticity (own streams, likewise)
@@ -169,7 +170,9 @@ def random_genome(key: jax.Array, cfg: ExperimentConfig) -> Genome:
                             jax.random.uniform(jax.random.fold_in(k[6], 0x4D45),
                                                (N_PRE_SNR - N_PRE_META,)),
                             jax.random.uniform(jax.random.fold_in(k[6], 0x534E),
-                                               (N_RULE_PARAMS - N_PRE_SNR,))])
+                                               (N_PRE_DA - N_PRE_SNR,)),
+                            jax.random.uniform(jax.random.fold_in(k[6], 0x4441),
+                                               (N_RULE_PARAMS - N_PRE_DA,))])
 
     if gc.topology == "lattice":   # own key folds: the free-topology streams are untouched
         from . import lattice
@@ -209,15 +212,20 @@ def decode_rule(rule: jnp.ndarray, cfg: ExperimentConfig) -> RuleParams:
     klo, khi = gc.meta_k_range
     k_r, k_s = klo + u[6] * (khi - klo), klo + u[7] * (khi - klo)
     tau_r, tau_s = _log_interp(u[8], *gc.meta_tau_range), _log_interp(u[9], *gc.meta_tau_range)
-    if u.shape[-1] < N_RULE_PARAMS:
+    if u.shape[-1] < N_PRE_DA:
         return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r, tau_s)
     glo, ghi = gc.meta_gamma_range
     gamma = glo + u[10] * (ghi - glo)
     tau_c = _log_interp(u[11], *gc.meta_tau_c_range)
     klo2, khi2 = gc.meta_kappa_range
     kappa = klo2 + u[12] * (khi2 - klo2)
+    if u.shape[-1] < N_RULE_PARAMS:
+        return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r, tau_s,
+                          gamma, tau_c, kappa)
+    dlo, dhi = gc.da_k_range
+    k_da = dlo + u[13] * (dhi - dlo)
     return RuleParams(tau_pre, tau_post, tau_elig, eta, a_minus, tau_prior, k_r, k_s, tau_r, tau_s,
-                      gamma, tau_c, kappa)
+                      gamma, tau_c, kappa, k_da)
 
 
 def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:

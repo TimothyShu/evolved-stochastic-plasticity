@@ -88,6 +88,8 @@ class RuleParams(NamedTuple):
     gamma: jnp.ndarray = 0.0    # exponent on the thresholded credit SNR ρ̃_j
     tau_c: jnp.ndarray = 30.0   # credit-statistics EMA window (trials)
     kappa: jnp.ndarray = 2.0    # noise-floor threshold, z-score units
+    # dopamine (Stage 3b): step multiplier on synapses onto the dopamine pool (0 = frozen)
+    k_da: jnp.ndarray = 0.0
 
 
 class Traces(NamedTuple):

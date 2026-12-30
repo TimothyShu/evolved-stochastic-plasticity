@@ -178,7 +178,7 @@ def test_snr_gamma_zero_is_neutral_and_lifetime_runs():
 def test_snr_genes_decode_and_streams():
     cfg = load_config(CFG, BASE)
     g = random_genome(jax.random.PRNGKey(0), cfg)
-    assert g.rule.shape == (13,)
+    assert g.rule.shape == (N_RULE_PARAMS,)
     r = decode_rule(jnp.array([0.5] * 10 + [1.0, 0.0, 0.5]), cfg)
     assert float(r.gamma) == pytest.approx(2.0) and float(r.tau_c) == pytest.approx(5.0)
     assert float(r.kappa) == pytest.approx(2.0)

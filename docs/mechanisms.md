@@ -22,11 +22,19 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | `meta_signal=credit_snr` | (reward_rate) | negative | 3 cues 0.578 vs 0.587; reversal 0.696 vs 0.805; evolution escaped via the gain cap (γ < 0, high κ) | concentrating learning on relevant neurons should matter more as networks grow and most neurons are irrelevant to any one task |
 | `meta_log_gain_max` | > 0 (4) | — | the cap v2 exploited | lower it (or forbid γ < 0 via `genome.meta_gamma_range`) to close the escape hatch |
 
+## IO (`io.*`)
+
+| Key | Values (default) | Status | Notes |
+|---|---|---|---|
+| `n_reward_channels` | int (0) | used in Stage 3b | grounding inputs carrying reward; their synapses are always frozen (firewall) |
+| `reward_hold_ms` | ≥ 0 (0 = one env step) | used in Stage 3b | how long a reward pulse is presented on the grounding inputs; fitness still counts it once |
+
 ## Neuromodulation (`neuromod.*`)
 
 | Key | Values (default) | Status | Notes |
 |---|---|---|---|
-| `kind` | external (external) | adopted | self-generated δ (critic) is Stage 3b |
+| `kind` | external, dopamine (external) | external adopted; dopamine **untested** | dopamine (Stage 3b): the last `n_da` hidden slots are a pool whose filtered rate minus a slow tonic baseline is the modulator, every env step; reward reaches it only via frozen grounding inputs; gene `k_da` ∈ [−1, 1] scales plasticity onto the pool |
+| `n_da`, `da_tau_ms`, `da_tau_base_ms`, `da_ref_hz` | 8, 50, 2000, 20 | — | pool size, rate filter, tonic-baseline window, scale |
 | `baseline_trials` | ≥ 0 (0; Stage 2–3 configs use 10) | adopted | r̄ EMA window in trials |
 
 ## Genome and structure (`genome.*`)
@@ -58,6 +66,7 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | `random_mapping` | bool (false) | adopted | validity control: an inherited policy scores 0.5 |
 | `reversal_every` | int (0) | test bed | relearning; the covariance rule shows no entrenchment |
 | `cue_slots`, `cue_schedule` | | test bed | fixed slot timing; within-lifetime curricula |
+| `reward_delay_ms` | ≥ 0 (0) | test bed | reward arrives this long after the decision (credit-gap test) |
 
 ## Diagnostics (`scripts/`)
 

@@ -101,6 +101,7 @@ def make_logger(run_dir: Path, checkpoint_every: int = 50, verbose: bool = True)
                   + (f"gamma {stats['mean_gamma']:+.2f}  tau_c {stats['mean_tau_c']:.0f}  "
                      f"kappa {stats['mean_kappa']:.2f}  "
                      if stats.get("meta") == "credit_snr" else "")
+                  + (f"k_da {stats['mean_k_da']:+.2f}  " if stats.get("dopamine") else "")
                   + (f"edges {stats['mean_edges']:.0f}  shortcuts {stats['mean_shortcuts']:.1f}/"
                      f"{stats['best_shortcuts']:.0f}  " if "mean_shortcuts" in stats else "")
                   + f"({stats['elapsed_s']:.0f}s)", flush=True)

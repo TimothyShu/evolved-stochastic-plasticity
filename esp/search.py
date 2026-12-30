@@ -64,7 +64,7 @@ SPACES: dict[str, dict[str, tuple[float, float]]] = {
 
 DEFAULTS = {"tau_pre": 20.0, "tau_post": 20.0, "tau_elig": 1000.0, "eta": 0.0,
             "a_minus": 1.0, "tau_prior": 1e5, "k_r": 0.0, "k_s": 0.0, "tau_r": 20.0, "tau_s": 20.0,
-            "gamma": 0.0, "tau_c": 30.0, "kappa": 2.0}
+            "gamma": 0.0, "tau_c": 30.0, "kappa": 2.0, "k_da": 0.0}
 RP_FIELDS = RuleParams._fields
 PARAM_NAMES = RP_FIELDS + ("baseline_trials",)
 

@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 
 from ..config import EvoConfig, ExperimentConfig
-from ..genome.direct import (N_LEGACY_RULE, N_PRE_META, N_PRE_SNR, Genome, allowed_edges, connected, hidden_slots,
+from ..genome.direct import (N_LEGACY_RULE, N_PRE_DA, N_PRE_META, N_PRE_SNR, Genome, allowed_edges, connected, hidden_slots,
                              pre_active, prune_isolated)
 
 
@@ -35,7 +35,9 @@ def perturb_rule(key, g: Genome, sigma: float) -> Genome:
     if n > N_PRE_META:   # metaplasticity v1 genes: fold 2
         parts.append(jax.random.normal(jax.random.fold_in(key, 2), (min(n, N_PRE_SNR) - N_PRE_META,)))
     if n > N_PRE_SNR:    # credit_snr genes: fold 3
-        parts.append(jax.random.normal(jax.random.fold_in(key, 3), (n - N_PRE_SNR,)))
+        parts.append(jax.random.normal(jax.random.fold_in(key, 3), (min(n, N_PRE_DA) - N_PRE_SNR,)))
+    if n > N_PRE_DA:     # dopamine gene: fold 4
+        parts.append(jax.random.normal(jax.random.fold_in(key, 4), (n - N_PRE_DA,)))
     eps = jnp.concatenate(parts)
     return g._replace(rule=jnp.clip(g.rule + sigma * eps, 0.0, 1.0))
 

@@ -33,7 +33,7 @@ import jax
 import jax.numpy as jnp
 
 from ..config import ExperimentConfig, adaptation_jump
-from .direct import N_PRE_META, N_PRE_SNR, N_RULE_PARAMS, Genome, hidden_slots
+from .direct import N_PRE_DA, N_PRE_META, N_PRE_SNR, N_RULE_PARAMS, Genome, hidden_slots
 
 
 def _go_rows(cfg: ExperimentConfig) -> jnp.ndarray:
@@ -86,7 +86,9 @@ def build_genome(key: jax.Array, cfg: ExperimentConfig, rule: jnp.ndarray | None
                                 jax.random.uniform(jax.random.fold_in(k_rule, 0x4D45),
                                                    (N_PRE_SNR - N_PRE_META,)),
                                 jax.random.uniform(jax.random.fold_in(k_rule, 0x534E),
-                                                   (N_RULE_PARAMS - N_PRE_SNR,))])
+                                                   (N_PRE_DA - N_PRE_SNR,)),
+                                jax.random.uniform(jax.random.fold_in(k_rule, 0x4441),
+                                                   (N_RULE_PARAMS - N_PRE_DA,))])
     return Genome(active=jnp.ones(N, bool), inhib=inhib, position=jnp.zeros((N, 2)),
                   edge_mask=edges, plastic=plastic, w=jnp.zeros((n_pre, N)), rule=rule)
 

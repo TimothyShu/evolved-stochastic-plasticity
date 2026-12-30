@@ -19,6 +19,8 @@ non-heritable.
 
 from __future__ import annotations
 
+import math
+
 from typing import NamedTuple
 
 import jax
@@ -51,6 +53,8 @@ class Carry(NamedTuple):
     outcomes: jnp.ndarray     # [n_trials] 0/1 per completed trial
     trial_idx: jnp.ndarray    # int32, trials completed so far
     meta: meta_mod.MetaState  # per-neuron metaplasticity state (inert unless plasticity.meta)
+    da_cnt: jnp.ndarray       # dopamine-pool spikes in the current env step (neuromod dopamine)
+    ground: jnp.ndarray       # [2] (value, env steps left) of the held grounding pulse
 
 
 def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
@@ -95,6 +99,11 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     substep_learns = pc.rule in ("three_factor", "stdp", "node_perturbation") or noisy
     node_noisy = pc.rule == "node_perturbation" and pc.np_sigma > 0
     use_meta = pc.meta and trial
+    dopamine = cfg.neuromod.kind == "dopamine"
+    if dopamine:
+        da_mask = neuromod.da_slots(cfg)
+    env_ms = cfg.dt * cfg.task.substeps
+    hold_steps = max(1, int(round(cfg.io.reward_hold_ms / env_ms))) if cfg.io.reward_hold_ms > 0 else 0
     n_out = cfg.genome.n_out
 
     k_dec, k_env, k_run = jax.random.split(key, 3)
@@ -106,13 +115,16 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     if readout_w is not None:
         H = cfg.genome.n_hidden_max
         ph = ph._replace(w0=ph.w0.at[cfg.n_in:cfg.n_in + H, H - cfg.n_neurons:].set(readout_w))
+    if dopamine:   # synapses ONTO the pool learn at k_da × the normal step; other columns at 1
+        da_gain = jnp.where(da_mask, ph.rp.k_da, 1.0).astype(jnp.float32)
 
     # soft-bound ceiling per synapse (unused under hard bounds); B > 0 off-edge too
     B = (plasticity.soft_bound(ph.w_std, cfg) if cfg.plasticity.bounds == "soft" else None)
 
     def substep(c: Carry, _):
         k_next, k_enc, k_noise = jax.random.split(c.key, 3)
-        x = io.encode(k_enc, c.obs, c.reward, cfg)
+        x = io.encode(k_enc, c.obs, jnp.where(c.ground[1] > 0, c.ground[0], 0.0) if hold_steps
+                      else c.reward, cfg)
         pre = jnp.concatenate([x, c.neuron.z])
         # Dale sign applied to the spike vector: (pre ⊙ s)·W = pre·(diag(s) W).
         # Exact (±1 products), and the matvec streams W directly — no signed copy.
@@ -127,7 +139,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if substep_learns:
             noise = noise_mod.sample(k_noise, c.w.shape, pc.noise_dist) if noisy else None
             traces, dw = plasticity.update(c.traces, pre, z, c.m, c.w, noise, ph.rp, cfg, xi,
-                                           c.meta.gain if use_meta else None)
+                                           c.meta.gain if use_meta else (da_gain if dopamine else None))
             w = plasticity.apply(c.w, dw, ph.plastic_mask, cfg, B)
         else:
             traces, w = c.traces, c.w
@@ -137,6 +149,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
                        n_spikes=c.n_spikes + jnp.sum(z), step_out=c.step_out + z[-n_out:])
         if use_meta:
             c = c._replace(meta=c.meta._replace(cnt=c.meta.cnt + z))
+        if dopamine:
+            c = c._replace(da_cnt=c.da_cnt + jnp.sum(jnp.where(da_mask, z, 0.0)))
         return c, (z if full else None)
 
     def forget_step(c: Carry) -> Carry:
@@ -183,7 +197,11 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         env_state, obs, reward, done = task.step(c.env_state, action, cfg)
         if trial:
             ev = task.events(env_state, cfg)
-            mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,
+            if dopamine:   # self-generated: from the pool's activity, every env step
+                mod_state, m = neuromod.modulate_dopamine(c.mod_state, c.da_cnt, cfg)
+                c = c._replace(da_cnt=jnp.zeros((), jnp.float32))
+            else:
+                mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,
                                                  baseline_decay)
             if use_meta:   # m = δ on the event step
                 c = c._replace(meta=meta_mod.on_event(c.meta, ev.reward_event, reward, m, ph.rp,
@@ -195,6 +213,11 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
             mod_state, m = neuromod.modulate(c.mod_state, reward, cfg)
         c = c._replace(env_state=env_state, obs=obs, reward=reward, mod_state=mod_state, m=m,
                        ret=c.ret + reward, n_silent=c.n_silent + silent_step(action))
+        if hold_steps:   # present a reward on the grounding channels for hold_steps env steps
+            new = reward > 0
+            c = c._replace(ground=jnp.stack([jnp.where(new, reward, c.ground[0]),
+                                             jnp.where(new, float(hold_steps),
+                                                       jnp.maximum(c.ground[1] - 1.0, 0.0))]))
         if perturb:
             # δ_k credits only kicks that shaped step k's behaviour (applied before it);
             # the new kick is drawn after, so it is first credited by δ_{k+1}.
@@ -220,6 +243,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         ret=zero, n_spikes=zero, n_silent=jnp.zeros((), jnp.int32), out_total=zero,
         outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
         meta=meta_mod.init(cfg.n_neurons),
+        da_cnt=jnp.zeros((), jnp.float32), ground=jnp.zeros(2, jnp.float32),
     )
     c, ys = jax.lax.scan(env_step, c0, None, length=horizon)
 
@@ -249,6 +273,9 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         })
         if hasattr(task, "summary"):
             metrics.update(task.summary(c.env_state, cfg))
+        if dopamine:
+            metrics["da_baseline_hz"] = c.mod_state[1] / (1.0 - math.exp(-env_ms / cfg.neuromod.da_tau_base_ms)
+                                                          ** c.mod_state[2])
         if use_meta:   # end-of-lifetime state: did steps shrink once learning succeeded?
             g = meta_mod.gain(c.meta, ph.rp, pc.meta_log_gain_max, pc.meta_signal)
             metrics.update({"meta_gain_mean": jnp.sum(jnp.where(ph.active, g, 0.0)) / n_active,

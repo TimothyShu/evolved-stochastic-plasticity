@@ -51,6 +51,10 @@ class IOConfig:
     n_reward_channels: int = 0  # grounding inputs (reward/interoceptive); frozen by plastic_mask
     out_pool: int = 1           # output neurons per action: action a = outputs [a·pool, (a+1)·pool);
                                 # decoders sum each pool (population vote). 1 = one neuron/action.
+    # How long a reward is presented on the grounding channels (ms). 0 = one env step (the
+    # step after the reward; legacy). Only the input pulse is held: fitness still counts
+    # each reward once.
+    reward_hold_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,17 @@ class NeuromodConfig:
     # time constant in trials (0: δ = r). Using baseline_tau there would subtract r̄ on
     # every silent env step — a continuous, eligibility-gated depression.
     baseline_trials: float = 0.0
+    # kind "dopamine" (Stage 3b): the modulator is produced by the network itself. The last
+    # n_da hidden slots form a dopamine pool (always active); each env step
+    #   f ← a·f + (1−a)·rate_DA,  b ← c·b + (1−c)·f (bias-corrected),  m = (f − b) / da_ref_hz
+    # with a = exp(−env_dt/da_tau_ms), c = exp(−env_dt/da_tau_base_ms). Reward reaches the
+    # pool only through the grounding channels (io.n_reward_channels), whose synapses are
+    # frozen (the firewall). Synapses ONTO the pool learn at k_da × the normal step (k_da an
+    # evolved gene in [−1, 1]; 0 = frozen).
+    n_da: int = 8
+    da_tau_ms: float = 50.0
+    da_tau_base_ms: float = 2000.0
+    da_ref_hz: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -162,6 +177,7 @@ class GenomeConfig:
     meta_gamma_range: tuple = (-2.0, 2.0)    # credit_snr exponent γ (linear, signed)
     meta_tau_c_range: tuple = (5.0, 100.0)   # credit_snr window τ_c in trials (log)
     meta_kappa_range: tuple = (0.0, 4.0)     # credit_snr threshold κ, z-score (linear)
+    da_k_range: tuple = (-1.0, 1.0)          # dopamine: step multiplier k_da on synapses onto the pool
     tau_elig_range: tuple = (20.0, 2000.0)   # eligibility trace tau (ms)
     eta_range: tuple = (0.0, 0.05)           # learning rate
     # Initial fraction of synapses flagged plastic (1.0 = all, Stage 0–2 default). < 1 lets
@@ -213,6 +229,8 @@ class TaskConfig:
     delay_ms: float = 1000.0    # sweep axis: 250, 500, 1000, 2000, 4000
     go_ms: float = 150.0
     iti_ms: float = 200.0       # gap after the decision; δ is delivered at its start
+    reward_delay_ms: float = 0.0  # evidence: reward delivered this long after the decision
+                                  # (0 = at the decision step; must leave ≥ 2 ITI steps after it)
     noise_level: float = 0.25   # background-noise channel, fraction of io.r_max
     cue_slots: int = 0              # evidence: fixed cue-period slots, last k active (0 = k slots, legacy)
     cue_schedule: tuple = ()        # evidence: ((trial_start, k), ...) active cues per trial (within-lifetime curriculum)
@@ -463,6 +481,30 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError("plasticity.np_sigma only applies to rule node_perturbation")
     if pc.meta and pc.rule not in ("three_factor", "node_perturbation"):
         raise ValueError("plasticity.meta needs rule three_factor or node_perturbation")
+    nm = cfg.neuromod
+    if nm.kind not in ("external", "dopamine"):
+        raise ValueError(f"neuromod.kind must be external|dopamine, got {nm.kind!r}")
+    if nm.kind == "dopamine":
+        if cfg.task.name != "evidence":
+            raise ValueError("neuromod.kind = dopamine needs a trial task (evidence)")
+        if pc.rule not in ("three_factor", "node_perturbation"):
+            raise ValueError("neuromod.kind = dopamine needs rule three_factor or node_perturbation")
+        if pc.meta:
+            raise ValueError("neuromod.kind = dopamine and plasticity.meta cannot be combined yet")
+        if cfg.io.n_reward_channels < 1:
+            raise ValueError("neuromod.kind = dopamine needs io.n_reward_channels > 0 (grounding)")
+        if not 0 < nm.n_da < cfg.genome.n_hidden_max:
+            raise ValueError("neuromod.n_da must be in (0, genome.n_hidden_max)")
+        if cfg.genome.decoder != "direct" or cfg.genome.topology != "free":
+            raise ValueError("neuromod.kind = dopamine needs genome.decoder direct, topology free")
+        if (cfg.genome.init_hidden_active != cfg.genome.n_hidden_max or cfg.evo.add_node_prob
+                or cfg.evo.remove_node_prob or cfg.evo.prune_isolated):
+            raise ValueError("neuromod.kind = dopamine: the pool slots must always be active — "
+                             "init_hidden_active = n_hidden_max, node ops and prune_isolated off")
+        if min(nm.da_tau_ms, nm.da_tau_base_ms, nm.da_ref_hz) <= 0:
+            raise ValueError("neuromod da_tau_ms, da_tau_base_ms, da_ref_hz must be > 0")
+    if cfg.io.reward_hold_ms < 0 or cfg.task.reward_delay_ms < 0:
+        raise ValueError("io.reward_hold_ms and task.reward_delay_ms must be >= 0")
     if pc.meta_signal not in ("reward_rate", "credit_snr"):
         raise ValueError("plasticity.meta_signal must be reward_rate|credit_snr")
     if pc.meta_log_gain_max <= 0:

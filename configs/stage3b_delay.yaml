@@ -1,0 +1,88 @@
+# Stage 3b, step 1 — DELAYED-REWARD CHECK (30 Dec 2026). Stage 2 setup (1 cue, random
+# mapping, covariance rule), but the reward arrives 1 s after the decision and eligibility
+# time constants are capped at 200 ms, so a decision's trace has decayed to e^(-1000/200)
+# ≈ 0.007 by the time its reward arrives: an external δ cannot assign the credit.
+# Arms (set on the command line):
+#   external δ          neuromod.kind=external            (expected to fail)
+#   dopamine pool       neuromod.kind=dopamine            (self-generated δ; reward reaches the
+#                                                          pool only via frozen grounding inputs)
+#   no-delay reference  task.reward_delay_ms=0 genome.tau_elig_range=[20,5000]
+name: stage3b_delay
+seed: 0
+dt: 1.0
+scan_unroll: 10
+alif:
+  tau_m: 20.0
+  tau_a: 2000.0
+  t_ref: 2.0
+  v_th: 1.0
+  delta_theta: 0.1
+io:
+  encoder: poisson
+  decoder: counts
+  in_pop: 10
+  r_max: 40.0
+  tau_readout: 20.0
+  n_reward_channels: 10
+  out_pool: 16
+  reward_hold_ms: 100.0
+plasticity:
+  rule: node_perturbation
+  bounds: soft
+  soft_bound_factor: 2.0
+  w_max: 2.0
+  noise_sigma: 0.0
+  forgetting: false
+  noise_dist: rademacher
+  np_signal: deviation
+neuromod:
+  kind: external
+  baseline_trials: 10.0
+  n_da: 8
+  da_tau_ms: 50.0
+  da_tau_base_ms: 2000.0
+  da_ref_hz: 20.0
+genome:
+  decoder: direct
+  n_hidden_max: 64
+  n_out: 32
+  init_hidden_active: 64
+  init_edge_density: 0.15
+  inherit_weights: false
+  w_init_std: 0.3
+  frac_inhibitory: 0.2
+  tau_elig_range:
+  - 20.0
+  - 200.0
+  eta_scale: log
+  eta_range:
+  - 1.0e-05
+  - 0.1
+task:
+  name: evidence
+  substeps: 10
+  n_trials: 200
+  evidence_cues: 1
+  cue_ms: 100.0
+  cue_gap_ms: 50.0
+  delay_ms: 250.0
+  go_ms: 300.0
+  iti_ms: 1200.0
+  noise_level: 0.25
+  random_mapping: true
+  criterion_window: 20
+  criterion_acc: 0.8
+  final_window: 50
+  reward_delay_ms: 1000.0
+evo:
+  population_size: 256
+  tournament_size: 4
+  n_evals: 4
+  n_generations: 50
+  edge_ops: churn
+  edge_churn: 0.003
+  prune_isolated: false
+  add_node_prob: 0.0
+  remove_node_prob: 0.0
+  C0_edge: null
+  C0_wiring: null

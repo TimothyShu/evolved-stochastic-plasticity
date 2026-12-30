@@ -9,8 +9,17 @@ subtracted (δ = r − r̄, r̄ a running mean with time constant baseline_tau, 
 of lifetime). The modulator is computed once per env step and held across that
 step's neural substeps.
 
-Stage 3 adds kind "critic" (a learned readout producing self-δ). Its grounding
-wiring is frozen by the plastic_mask produced in genome.decode — not here.
+kind "dopamine" (Stage 3b): the network produces its own modulator. The last n_da hidden
+slots are a dopamine pool; each env step
+
+    f ← a·f + (1 − a)·rate        rate = pool spikes this env step, in Hz per neuron
+    b ← c·b + (1 − c)·f           slow tonic baseline, bias-corrected by 1 − cⁿ
+    m = (f − b̂) / da_ref_hz
+
+a = exp(−env_dt/da_tau_ms), c = exp(−env_dt/da_tau_base_ms), n = env steps so far. m is
+applied every env step (no event gating). Reward reaches the pool only via the grounding
+channels, whose synapses plastic_mask freezes (genome.decode) — the firewall: the network
+can learn what predicts reward but cannot rewrite the reward signal itself.
 """
 
 from __future__ import annotations
@@ -23,7 +32,30 @@ from .config import ExperimentConfig
 
 
 def init(cfg: ExperimentConfig) -> jnp.ndarray:
+    if cfg.neuromod.kind == "dopamine":
+        return jnp.zeros(3, jnp.float32)  # (filtered pool rate f, tonic baseline b, steps n)
     return jnp.zeros((), jnp.float32)   # running reward baseline r̄
+
+
+def da_slots(cfg: ExperimentConfig) -> jnp.ndarray:
+    """[N] bool: the dopamine pool = the last n_da hidden slots."""
+    H, n = cfg.genome.n_hidden_max, cfg.neuromod.n_da
+    j = jnp.arange(cfg.n_neurons)
+    return (j >= H - n) & (j < H)
+
+
+def modulate_dopamine(state: jnp.ndarray, pool_spikes: jnp.ndarray, cfg: ExperimentConfig):
+    """state (f, b, n); pool_spikes = total pool spikes in this env step."""
+    nm = cfg.neuromod
+    env_ms = cfg.dt * cfg.task.substeps
+    rate = pool_spikes / (nm.n_da * env_ms * 1e-3)          # Hz per neuron
+    a, c = math.exp(-env_ms / nm.da_tau_ms), math.exp(-env_ms / nm.da_tau_base_ms)
+    f = a * state[0] + (1.0 - a) * rate
+    b = c * state[1] + (1.0 - c) * f
+    n = state[2] + 1.0
+    b_hat = b / (1.0 - c ** n)
+    m = (f - b_hat) / nm.da_ref_hz
+    return jnp.stack([f, b, n]), m
 
 
 def modulate(state: jnp.ndarray, reward: jnp.ndarray, cfg: ExperimentConfig, event=None,

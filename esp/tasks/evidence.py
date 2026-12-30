@@ -27,6 +27,12 @@ only the LAST k are active (k = evidence_cues, or per trial from task.cue_schedu
 the last-cue → GO interval is the same for every k and k is the only thing that varies.
 The majority is over the active cues. cue_slots = 0 keeps the legacy timing (S = k)
 bit-identically.
+
+Delayed reward (task.reward_delay_ms = D > 0, Stage 3b): the outcome is fixed at the
+decision step (that is what the trial records), but the reward — and the reward event that
+an external δ fires on — arrives D later, inside the ITI. With eligibility time constants
+capped well below D, a decision's trace has decayed before its reward arrives, so only a
+mechanism that bridges the gap (e.g. a self-generated δ) can learn.
 """
 
 from __future__ import annotations
@@ -77,6 +83,11 @@ def active_cues(trial_idx, cfg: ExperimentConfig):
     return k
 
 
+def reward_delay_steps(cfg: ExperimentConfig) -> int:
+    d = cfg.task.reward_delay_ms
+    return 0 if d <= 0 else _steps(d, cfg.dt * cfg.task.substeps, "reward_delay_ms")
+
+
 def timing(cfg: ExperimentConfig) -> Timing:
     tc = cfg.task
     env_ms = cfg.dt * tc.substeps
@@ -87,6 +98,10 @@ def timing(cfg: ExperimentConfig) -> Timing:
     iti = _steps(tc.iti_ms, env_ms, "iti_ms")
     if cue < 1 or go < 1 or iti < 1:
         raise ValueError("cue_ms, go_ms and iti_ms must each be at least one env step")
+    rd = reward_delay_steps(cfg)
+    if rd and rd > iti - 2:
+        raise ValueError(f"task.reward_delay_ms = {tc.reward_delay_ms}: must leave >= 2 ITI steps "
+                         f"after delivery ({rd} steps vs iti {iti})")
     cue_period = n_slots(cfg) * (cue + gap)
     go_start = cue_period + delay
     return Timing(cue, gap, cue_period, delay, go, iti, go_start + go + iti, go_start, go_start + go - 1)
@@ -106,6 +121,9 @@ class EvidenceState(NamedTuple):
     key: jax.Array
     flip: jnp.ndarray         # int32 per-LIFETIME mapping: rewarded action = target XOR flip
     n_active: jnp.ndarray     # int32 active cues this trial (the last n_active of n_slots)
+    pend: jnp.ndarray         # float: reward waiting to be delivered (reward_delay_ms > 0)
+    pend_t: jnp.ndarray       # int32: env steps until delivery (0 = nothing pending)
+    last_rev: jnp.ndarray     # bool: the step just taken delivered a reward event
 
 
 def _new_trial(key, cfg, k_active):
@@ -145,7 +163,8 @@ def reset(key: jax.Array, cfg: ExperimentConfig):
             if cfg.task.random_mapping else z)
     s = EvidenceState(z, sides, target, jnp.zeros(cfg.n_actions, jnp.float32),
                       jnp.zeros((), bool), jnp.zeros((), jnp.float32), z, z, z,
-                      jnp.zeros((), jnp.float32), key, flip, k0)
+                      jnp.zeros((), jnp.float32), key, flip, k0,
+                      jnp.zeros((), jnp.float32), z, jnp.zeros((), bool))
     return s, _obs(s, tm, cfg)
 
 
@@ -160,7 +179,16 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
         want = want ^ ((s.n_decisions // cfg.task.reversal_every) % 2)
     choice_ok = (counts[want] > counts[1 - want])                   # strict: ties are wrong
     correct = decide & choice_ok
-    reward = correct.astype(jnp.float32)
+    rd = reward_delay_steps(cfg)
+    if rd:   # outcome now, reward rd steps later
+        deliver = s.pend_t == 1
+        reward = jnp.where(deliver, s.pend, 0.0)
+        pend = jnp.where(decide, correct.astype(jnp.float32), s.pend)
+        pend_t = jnp.where(decide, rd, jnp.maximum(s.pend_t - 1, 0))
+        rev = deliver
+    else:
+        reward = correct.astype(jnp.float32)
+        pend, pend_t, rev = s.pend, s.pend_t, decide
     silent = decide & (jnp.sum(counts) == 0)
 
     t = s.t + 1
@@ -182,6 +210,7 @@ def step(s: EvidenceState, action: jnp.ndarray, cfg: ExperimentConfig):
         key=jnp.where(wrap, key_n, s.key),
         flip=s.flip,
         n_active=jnp.where(wrap, k_n, s.n_active),
+        pend=pend, pend_t=pend_t, last_rev=rev,
     )
     return s2, _obs(s2, tm, cfg), reward, jnp.zeros((), bool)
 
@@ -198,7 +227,7 @@ def horizon(cfg: ExperimentConfig) -> int:
 
 def events(s: EvidenceState, cfg: ExperimentConfig) -> TrialEvents:
     return TrialEvents(start=s.t == 0, end=s.last_end, correct=s.last_correct,
-                       reward_event=s.last_end)
+                       reward_event=s.last_rev)
 
 
 def max_return(cfg: ExperimentConfig) -> float:
