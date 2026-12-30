@@ -103,6 +103,10 @@ class PlasticityConfig:
     # k_r > 0 = consolidate when firing is rewarded, explore when it is not.
     meta: bool = False
     meta_log_gain_max: float = 4.0
+    # meta_signal: reward_rate (v1, genes k_r k_s tau_r tau_s) | credit_snr (v2, genes gamma
+    # tau_c kappa): η_j = η·clip(ρ̃_j^γ, 0, e^L), ρ̃_j = max(0, ρ_j − κ/√n_eff), ρ_j = credit
+    # SNR |E[δ(a_j − ⟨a_j⟩)]| / √E[(δ(a_j − ⟨a_j⟩))²] over ~τ_c trials (see esp/meta.py).
+    meta_signal: str = "reward_rate"
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,9 @@ class GenomeConfig:
     tau_trace_range: tuple = (10.0, 200.0)   # pre/post trace taus (ms)
     meta_k_range: tuple = (-4.0, 4.0)        # k_r, k_s (linear; signed so evolution picks the sign)
     meta_tau_range: tuple = (2.0, 100.0)     # tau_r, tau_s in trials (log)
+    meta_gamma_range: tuple = (-2.0, 2.0)    # credit_snr exponent γ (linear, signed)
+    meta_tau_c_range: tuple = (5.0, 100.0)   # credit_snr window τ_c in trials (log)
+    meta_kappa_range: tuple = (0.0, 4.0)     # credit_snr threshold κ, z-score (linear)
     tau_elig_range: tuple = (20.0, 2000.0)   # eligibility trace tau (ms)
     eta_range: tuple = (0.0, 0.05)           # learning rate
     # Initial fraction of synapses flagged plastic (1.0 = all, Stage 0–2 default). < 1 lets
@@ -456,6 +463,8 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError("plasticity.np_sigma only applies to rule node_perturbation")
     if pc.meta and pc.rule not in ("three_factor", "node_perturbation"):
         raise ValueError("plasticity.meta needs rule three_factor or node_perturbation")
+    if pc.meta_signal not in ("reward_rate", "credit_snr"):
+        raise ValueError("plasticity.meta_signal must be reward_rate|credit_snr")
     if pc.meta_log_gain_max <= 0:
         raise ValueError("plasticity.meta_log_gain_max must be > 0")
     if pc.rule == "perturbation":

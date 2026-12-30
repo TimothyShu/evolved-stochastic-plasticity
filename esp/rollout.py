@@ -187,7 +187,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
                                                  baseline_decay)
             if use_meta:   # m = δ on the event step
                 c = c._replace(meta=meta_mod.on_event(c.meta, ev.reward_event, reward, m, ph.rp,
-                                                      pc.meta_log_gain_max))
+                                                      pc.meta_log_gain_max, pc.meta_signal))
             i = jnp.minimum(c.trial_idx, n_trials - 1)
             outcomes = c.outcomes.at[i].set(jnp.where(ev.end, ev.correct, c.outcomes[i]))
             c = c._replace(outcomes=outcomes, trial_idx=c.trial_idx + ev.end.astype(jnp.int32))
@@ -250,9 +250,12 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if hasattr(task, "summary"):
             metrics.update(task.summary(c.env_state, cfg))
         if use_meta:   # end-of-lifetime state: did steps shrink once learning succeeded?
-            g = meta_mod.gain(c.meta, ph.rp, pc.meta_log_gain_max)
+            g = meta_mod.gain(c.meta, ph.rp, pc.meta_log_gain_max, pc.meta_signal)
             metrics.update({"meta_gain_mean": jnp.sum(jnp.where(ph.active, g, 0.0)) / n_active,
                             "meta_S": c.meta.S})
+            if pc.meta_signal == "credit_snr":   # share of neurons whose gate is open
+                _, rt = meta_mod.credit_snr(c.meta, ph.rp)
+                metrics["meta_open_frac"] = jnp.sum(ph.active & (rt > 0)) / n_active
     if record:
         return fitness, metrics, (ph, c), ys
     return fitness, metrics, (ph, c)

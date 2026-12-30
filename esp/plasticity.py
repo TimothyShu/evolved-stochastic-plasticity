@@ -84,6 +84,10 @@ class RuleParams(NamedTuple):
     k_s: jnp.ndarray = 0.0      # log-step gain on global surprise S = EMA|δ|
     tau_r: jnp.ndarray = 20.0   # r̄_j EMA time constant (trials)
     tau_s: jnp.ndarray = 20.0   # S EMA time constant (trials)
+    # credit_snr metaplasticity (v2). Defaults = neutral (γ = 0 → gain 1).
+    gamma: jnp.ndarray = 0.0    # exponent on the thresholded credit SNR ρ̃_j
+    tau_c: jnp.ndarray = 30.0   # credit-statistics EMA window (trials)
+    kappa: jnp.ndarray = 2.0    # noise-floor threshold, z-score units
 
 
 class Traces(NamedTuple):

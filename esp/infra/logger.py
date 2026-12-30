@@ -97,7 +97,10 @@ def make_logger(run_dir: Path, checkpoint_every: int = 50, verbose: bool = True)
                   f"plastic {stats.get('mean_plastic_frac', float('nan')):.2f}  "
                   + (f"k_r {stats['mean_k_r']:+.2f}  k_s {stats['mean_k_s']:+.2f}  "
                      f"tau_r {stats['mean_tau_r']:.0f}  tau_s {stats['mean_tau_s']:.0f}  "
-                     if stats.get("meta") else "")
+                     if stats.get("meta") == "reward_rate" else "")
+                  + (f"gamma {stats['mean_gamma']:+.2f}  tau_c {stats['mean_tau_c']:.0f}  "
+                     f"kappa {stats['mean_kappa']:.2f}  "
+                     if stats.get("meta") == "credit_snr" else "")
                   + (f"edges {stats['mean_edges']:.0f}  shortcuts {stats['mean_shortcuts']:.1f}/"
                      f"{stats['best_shortcuts']:.0f}  " if "mean_shortcuts" in stats else "")
                   + f"({stats['elapsed_s']:.0f}s)", flush=True)
