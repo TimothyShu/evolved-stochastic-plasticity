@@ -35,6 +35,9 @@ p.add_argument("--lifetimes", type=int, default=16)
 p.add_argument("--trials", type=int, default=200)
 p.add_argument("--learn", action="store_true", help="keep the genome's plasticity on while recording")
 p.add_argument("--x", type=float, default=0.9)
+p.add_argument("--plant", type=float, default=0.0,
+               help="positive control: add one neuron that fires this many spikes in the last 50 ms before "
+                    "the decision on correct trials only (Poisson); the test must then report d' >> 0")
 a = p.parse_args()
 ov = {"task.n_trials": a.trials}
 ov.update({kv.split("=", 1)[0]: yaml.safe_load(kv.split("=", 1)[1]) for kv in a.set})
@@ -57,6 +60,11 @@ def one(k):
 S, O = [np.asarray(x) for x in jax.jit(jax.vmap(one))(jax.random.split(jax.random.PRNGKey(0), NN))]
 O = O > 0.5
 S = S[:, :NT * T].reshape(NN, NT, T, -1)
+if a.plant > 0:
+    rng = np.random.default_rng(0)
+    extra = np.zeros(S.shape[:3] + (1,), S.dtype)
+    extra[:, :, p0 - 5:p0, 0] = rng.poisson(a.plant / 5, (NN, NT, 5)) * O[:, :, None]
+    S = np.concatenate([S, extra], 3)
 hz = S.mean((0, 1, 3)) * 1000 / (cfg.dt * cfg.task.substeps)
 print(f"accuracy {O.mean():.2f}  reward delay {rd * 10} ms")
 print("Hz: " + "  ".join(f"{n} {hz[s].mean():.2f}" for n, s in [
