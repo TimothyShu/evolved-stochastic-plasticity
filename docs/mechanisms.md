@@ -34,7 +34,7 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | Key | Values (default) | Status | Notes |
 |---|---|---|---|
 | `kind` | external, dopamine (external) | external adopted; dopamine **negative as built** (1 s delay: 0.481, 0.436 vs external 0.497, 0.523; pool carries the cue burst, not reward) | dopamine (Stage 3b): the last `n_da` hidden slots are a pool whose filtered rate minus a slow tonic baseline is the modulator, every env step; reward reaches it only via frozen grounding inputs; gene `k_da` ∈ [−1, 1] scales plasticity onto the pool |
-| `da_baseline` | tonic, phase (tonic) | phase = **diagnostic** | compares the pool with its mean at the same time-in-trial: an ideal time-only critic (net push −0.02 vs −0.34 tonic); not biological |
+| `da_baseline` | tonic, phase, external (tonic) | phase, external = **diagnostics** | external = same pool network, external r − r̄ broadcast; phase: compares the pool with its mean at the same time-in-trial: an ideal time-only critic (net push −0.02 vs −0.34 tonic); not biological |
 | `da_reward_w` | 0–w_max (0) | untested in evolution | innate frozen reward → pool weight; bans input → pool edges, pool born as a pure reward relay (0.5: m +2.29 correct, −0.06 wrong, ~0 at the cue) |
 | `genome.da_k_range` / gene `k_da` | [−1, 1] | **flawed** | reuses the covariance rule on the pool's own synapses, where post deviation ≈ m, so Δw ∝ ~m² and cannot follow the sign of the error; replace with a pre-trace × δ rule |
 | `n_da`, `da_tau_ms`, `da_tau_base_ms`, `da_ref_hz` | 8, 50, 2000, 20 | — | pool size, rate filter, tonic-baseline window, scale |

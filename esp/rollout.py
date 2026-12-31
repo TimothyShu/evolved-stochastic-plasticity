@@ -199,7 +199,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         if trial:
             ev = task.events(env_state, cfg)
             if dopamine:   # self-generated: from the pool's activity, every env step
-                mod_state, m = neuromod.modulate_dopamine(c.mod_state, c.da_cnt, cfg)
+                mod_state, m = neuromod.modulate_dopamine(c.mod_state, c.da_cnt, cfg, reward,
+                                                          ev.reward_event)
                 c = c._replace(da_cnt=jnp.zeros((), jnp.float32))
             else:
                 mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,

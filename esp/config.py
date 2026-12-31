@@ -141,6 +141,8 @@ class NeuromodConfig:
     # phase (DIAGNOSTIC, not biological): its average at the same time-in-trial over the last
     # ~baseline_trials trials, so E[m] → 0 at every moment of the trial — what an ideal,
     # time-only critic would deliver. Tests whether a critic could rescue the pool.
+    # external (CONTROL): same network and pool wiring, but the broadcast signal is the external
+    # δ = r − r̄ — separates the cost of the pool's signal from the cost of its wiring.
     da_baseline: str = "tonic"
 
 
@@ -516,10 +518,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
                              "init_hidden_active = n_hidden_max, node ops and prune_isolated off")
         if min(nm.da_tau_ms, nm.da_tau_base_ms, nm.da_ref_hz) <= 0:
             raise ValueError("neuromod da_tau_ms, da_tau_base_ms, da_ref_hz must be > 0")
-    if nm.da_baseline not in ("tonic", "phase"):
-        raise ValueError("neuromod.da_baseline must be tonic|phase")
-    if nm.da_baseline == "phase" and (nm.kind != "dopamine" or nm.baseline_trials <= 0):
-        raise ValueError("neuromod.da_baseline = phase needs kind dopamine and baseline_trials > 0")
+    if nm.da_baseline not in ("tonic", "phase", "external"):
+        raise ValueError("neuromod.da_baseline must be tonic|phase|external")
+    if nm.da_baseline != "tonic" and (nm.kind != "dopamine" or nm.baseline_trials <= 0):
+        raise ValueError("neuromod.da_baseline = phase|external needs kind dopamine and baseline_trials > 0")
     if nm.da_reward_w < 0 or nm.da_reward_w > pc.w_max:
         raise ValueError("neuromod.da_reward_w must be in [0, plasticity.w_max]")
     if nm.da_reward_w and nm.kind != "dopamine":

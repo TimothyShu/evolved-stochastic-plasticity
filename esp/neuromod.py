@@ -33,7 +33,7 @@ from .config import ExperimentConfig
 
 def init(cfg: ExperimentConfig) -> jnp.ndarray:
     if cfg.neuromod.kind == "dopamine":
-        n = 3 + (trial_steps(cfg) if cfg.neuromod.da_baseline == "phase" else 0)
+        n = 3 + {"tonic": 0, "phase": trial_steps(cfg), "external": 1}[cfg.neuromod.da_baseline]
         return jnp.zeros(n, jnp.float32)  # (filtered pool rate f, tonic baseline b, steps n[, per-phase means])
     return jnp.zeros((), jnp.float32)   # running reward baseline r̄
 
@@ -50,8 +50,10 @@ def da_slots(cfg: ExperimentConfig) -> jnp.ndarray:
     return (j >= H - n) & (j < H)
 
 
-def modulate_dopamine(state: jnp.ndarray, pool_spikes: jnp.ndarray, cfg: ExperimentConfig):
-    """state (f, b, n); pool_spikes = total pool spikes in this env step."""
+def modulate_dopamine(state: jnp.ndarray, pool_spikes: jnp.ndarray, cfg: ExperimentConfig,
+                      reward=0.0, event=False):
+    """state (f, b, n[, …]); pool_spikes = total pool spikes in this env step. reward and event
+    are used only by the da_baseline = external control."""
     nm = cfg.neuromod
     env_ms = cfg.dt * cfg.task.substeps
     rate = pool_spikes / (nm.n_da * env_ms * 1e-3)          # Hz per neuron
@@ -60,6 +62,10 @@ def modulate_dopamine(state: jnp.ndarray, pool_spikes: jnp.ndarray, cfg: Experim
     b = c * state[1] + (1.0 - c) * f
     n = state[2] + 1.0
     b_hat = b / (1.0 - c ** n)
+    if nm.da_baseline == "external":
+        d, rb = math.exp(-1.0 / nm.baseline_trials), state[3]
+        m = jnp.where(event, reward - rb, 0.0)
+        return jnp.stack([f, b, n, jnp.where(event, d * rb + (1.0 - d) * reward, rb)]), m
     if nm.da_baseline == "phase":   # trials have a fixed length: phase = env step mod trial
         ph = jnp.mod(state[2], trial_steps(cfg)).astype(jnp.int32) + 3
         d = math.exp(-1.0 / nm.baseline_trials)

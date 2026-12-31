@@ -185,3 +185,18 @@ def test_phase_baseline_by_hand():
     assert ms[4] == 0.0
     with pytest.raises(ValueError, match="phase"):
         load_config(CFG, {**INNATE, "neuromod.da_baseline": "phase", "neuromod.baseline_trials": 0.0})
+
+
+def test_external_control_matches_kind_external_signal():
+    """Same outcomes → the pool network with da_baseline external broadcasts r − r̄ at events."""
+    cfg = load_config(CFG, {**INNATE, "neuromod.da_baseline": "external", "neuromod.baseline_trials": 10.0,
+                            "task.n_trials": 8})
+    g = random_genome(jax.random.PRNGKey(0), cfg)
+    _, m, _, ys = lifetime(g, jax.random.PRNGKey(1), cfg, rp=rp(eta=0.0), record=True)
+    M, O = np.asarray(ys["m"]), np.asarray(m["outcomes"])
+    d, rb, want = math.exp(-0.1), 0.0, []
+    for r in O:
+        want.append(r - rb); rb = d * rb + (1 - d) * r
+    T, ge = neuromod.trial_steps(cfg), ev.timing(cfg).go_end
+    np.testing.assert_allclose(M[ge::T][:8], want, atol=1e-5)
+    assert np.count_nonzero(M) == np.count_nonzero(want)
