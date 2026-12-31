@@ -132,6 +132,11 @@ class NeuromodConfig:
     da_tau_ms: float = 50.0
     da_tau_base_ms: float = 2000.0
     da_ref_hz: float = 20.0
+    # Innate reward wiring: > 0 = every grounding input drives every pool neuron with this
+    # fixed weight (frozen, not evolvable); direct observation → pool edges are forbidden and
+    # the pool is born without hidden/output afferents, so at birth it relays reward only.
+    # Evolution may add hidden → pool edges (reward prediction). 0 = off (evolved wiring).
+    da_reward_w: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -244,6 +249,9 @@ class TaskConfig:
 class EvoConfig:
     population_size: int = 256
     tournament_size: int = 4
+    # Give each genome n_evals/2 lifetimes of each cue→action mapping (task.random_mapping), so
+    # an innate cue→action habit scores ~0.5 every time instead of winning by the draw.
+    balance_mapping: bool = False
     n_evals: int = 4                # lifetimes per fitness estimate
     n_generations: int = 200
     # Mutation intensities (ported from ctrnn_evo MutationRates)
@@ -503,6 +511,12 @@ def check_dt(cfg: ExperimentConfig) -> None:
                              "init_hidden_active = n_hidden_max, node ops and prune_isolated off")
         if min(nm.da_tau_ms, nm.da_tau_base_ms, nm.da_ref_hz) <= 0:
             raise ValueError("neuromod da_tau_ms, da_tau_base_ms, da_ref_hz must be > 0")
+    if nm.da_reward_w < 0 or nm.da_reward_w > pc.w_max:
+        raise ValueError("neuromod.da_reward_w must be in [0, plasticity.w_max]")
+    if nm.da_reward_w and nm.kind != "dopamine":
+        raise ValueError("neuromod.da_reward_w only applies to neuromod.kind = dopamine")
+    if cfg.evo.balance_mapping and (not cfg.task.random_mapping or cfg.evo.n_evals % 2):
+        raise ValueError("evo.balance_mapping needs task.random_mapping and an even evo.n_evals")
     if cfg.io.reward_hold_ms < 0 or cfg.task.reward_delay_ms < 0:
         raise ValueError("io.reward_hold_ms and task.reward_delay_ms must be >= 0")
     if pc.meta_signal not in ("reward_rate", "credit_snr"):

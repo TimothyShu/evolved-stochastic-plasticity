@@ -89,6 +89,17 @@ def pre_active(genome: Genome, cfg: ExperimentConfig) -> jnp.ndarray:
     return jnp.concatenate([jnp.ones(cfg.n_in, bool), genome.active])
 
 
+def da_columns(cfg: ExperimentConfig) -> jnp.ndarray:
+    """[N] bool: the dopamine pool's columns."""
+    from ..neuromod import da_slots
+    return da_slots(cfg)
+
+
+def da_innate(cfg: ExperimentConfig) -> jnp.ndarray:
+    """[n_pre, N] bool: the innate grounding → pool block (neuromod.da_reward_w > 0)."""
+    return grounding_rows(cfg)[:, None] & da_columns(cfg)[None, :]
+
+
 def allowed_edges(cfg: ExperimentConfig):
     """[n_pre, N] bool of slots the architecture permits, or None if all are allowed
     (genome.input_to_out = False forbids input → output; out_projects = False forbids
@@ -97,7 +108,8 @@ def allowed_edges(cfg: ExperimentConfig):
     if gc.topology == "lattice":   # local ∪ shortcut slots (global priors applied there)
         from . import lattice
         return lattice.allowed(cfg)
-    if gc.input_to_out and gc.out_projects:
+    innate = cfg.neuromod.da_reward_w > 0
+    if gc.input_to_out and gc.out_projects and not innate:
         return None
     H = gc.n_hidden_max
     pre = jnp.arange(cfg.n_pre)[:, None]
@@ -107,6 +119,8 @@ def allowed_edges(cfg: ExperimentConfig):
         ok = ok & ~((pre < cfg.n_in) & cols)
     if not gc.out_projects:
         ok = ok & ~(pre >= cfg.n_in + H)
+    if innate:   # no evolvable input → pool edge (the grounding block is set in decode)
+        ok = ok & ~((pre < cfg.n_in) & da_columns(cfg)[None, :])
     return ok
 
 
@@ -184,9 +198,16 @@ def random_genome(key: jax.Array, cfg: ExperimentConfig) -> Genome:
         edge_mask = (local & (u < dens)) | lattice.pick_n(
             jax.random.fold_in(k[4], 0x5343), lattice.shortcut_mask(cfg), gc.lattice_init_shortcuts)
 
+    if cfg.neuromod.da_reward_w > 0:   # the pool is born a pure reward relay
+        edge_mask = edge_mask & ~da_columns(cfg)[None, :]
     g = Genome(active, inhib, position, edge_mask, plastic, w, rule)
     g = g._replace(edge_mask=connected(g, cfg))
-    return g if gc.topology == "lattice" else prune_isolated(g, cfg)
+    if gc.topology == "lattice":
+        return g
+    g = prune_isolated(g, cfg)
+    if cfg.neuromod.da_reward_w > 0:   # the innate wiring is not in edge_mask: keep the pool alive
+        g = g._replace(active=g.active | da_columns(cfg))
+    return g
 
 
 # ── decode ───────────────────────────────────────────────────────────────────
@@ -246,6 +267,8 @@ def decode(genome: Genome, key: jax.Array, cfg: ExperimentConfig) -> Phenotype:
     else:
         w0 = jnp.abs(jax.random.normal(key, genome.w.shape)) * gc.w_init_std
     w0 = jnp.clip(w0, 0.0, cfg.plasticity.w_max) * conn
+    if cfg.neuromod.da_reward_w > 0:   # innate reward → pool wiring (grounding rows are frozen below)
+        w0 = jnp.where(da_innate(cfg), cfg.neuromod.da_reward_w, w0)
 
     # Dale's law: sign is per presynaptic source, so it is a vector, not a matrix.
     # Connectivity needs no separate array: w0 is 0 off-edge and plastic_mask is

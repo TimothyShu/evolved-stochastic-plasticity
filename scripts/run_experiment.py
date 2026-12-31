@@ -115,7 +115,11 @@ def main():
         reeval = {}
         if a.final_evals > 0:
             ks = jax.random.split(jax.random.fold_in(key, 0x5EED), a.final_evals)
-            f = jax.device_get(jax.jit(jax.vmap(lambda k: rollout(best, k, cfg)[0]))(ks))
+            if cfg.evo.balance_mapping:
+                f = jax.device_get(jax.jit(jax.vmap(lambda k, fl: rollout(best, k, cfg, fl)[0]))(
+                    ks, jax.numpy.arange(a.final_evals) % 2))
+            else:
+                f = jax.device_get(jax.jit(jax.vmap(lambda k: rollout(best, k, cfg)[0]))(ks))
             reeval = {"best_reeval_fitness": float(f.mean()), "best_reeval_sd": float(f.std()),
                       "best_reeval_n": a.final_evals}
         r = {

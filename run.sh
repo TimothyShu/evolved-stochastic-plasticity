@@ -56,7 +56,7 @@ ACCEPTS = {
     "search": {"rules", "delays", "fixed-delay", "n-samples", "n-tune-seeds", "n-test-seeds",
                "max-batch", "seed", "smoke-test", "genome-run", "plastic"},
     "npcheck": {"rule", "etas", "tau-elig", "tau-pre", "tau-post", "baseline-trials", "nets",
-                "trials", "seed", "sigmas"},
+                "trials", "seed", "sigmas", "both-mappings"},
     "benchmark": {"hidden", "pop", "rules", "unroll", "noise", "forgetting", "forget-target", "noise-dist", "n-evals", "repeats", "allow-cpu"},
 }[mode]
 

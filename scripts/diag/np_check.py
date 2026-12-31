@@ -42,6 +42,9 @@ p.add_argument("--nets", type=int, default=16)
 p.add_argument("--trials", type=int, default=0, help="override task.n_trials (0 = config)")
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--sigmas", default="", help="node_perturbation: comma list of np_sigma to sweep")
+p.add_argument("--both-mappings", type=int, default=0,
+               help="1 = run every net under BOTH cue→action mappings (same weights, same trials); "
+                    "a learner must end >= 0.7 on both, so an innate habit cannot count")
 p.add_argument("--json", default="")
 p.add_argument("--output-dir", default="", help="forge run dir: results.json, records.csv, metrics.json")
 a = p.parse_args()
@@ -63,11 +66,11 @@ genomes = jax.vmap(lambda k: random_genome(k, cfg))(jax.random.split(kg, a.nets)
 lkeys = jax.random.split(kl, a.nets)
 
 
-def run(g, k, eta, tau_e, cfg):
+def run(g, k, eta, tau_e, cfg, flip=None):
     f32 = lambda x: jnp.asarray(x, jnp.float32)
     rp = RuleParams(tau_pre=f32(a.tau_pre), tau_post=f32(a.tau_post), tau_elig=tau_e,
                     eta=eta, a_minus=f32(1.0), tau_prior=f32(1e5))
-    _, m, _ = lifetime(g, k, cfg, rp=rp, baseline_decay=f32(decay))
+    _, m, _ = lifetime(g, k, cfg, rp=rp, baseline_decay=f32(decay), flip=flip)
     return jnp.stack([m["accuracy"], m["final_acc"], m["reached"], m["frac_silent_decisions"],
                       m["rate_hz"]])
 
@@ -76,18 +79,33 @@ rows = []
 print(f"rule {a.rule}  {' '.join(a.set)}  nets {a.nets}  trials {cfg.task.n_trials}", flush=True)
 print(f"{'sigma':>6} {'eta':>8} {'tau_e':>6} | {'acc':>5} {'final':>5} {'±':>5} {'reach':>5} {'silent':>6} {'Hz':>5}", flush=True)
 for sigma, c_s in zip(sigmas, cfgs):
-  ev = jax.jit(jax.vmap(lambda g, k, e, t: run(g, k, e, t, c_s), in_axes=(0, 0, None, None)))
+  if a.both_mappings:   # [2 mappings, nets, 5]
+    ev = jax.jit(jax.vmap(jax.vmap(lambda g, k, e, t, fl: run(g, k, e, t, c_s, fl),
+                                   in_axes=(0, 0, None, None, None)), in_axes=(None, None, None, None, 0)))
+  else:
+    ev = jax.jit(jax.vmap(lambda g, k, e, t: run(g, k, e, t, c_s), in_axes=(0, 0, None, None)))
   for eta, tau_e in cells:
     t0 = time.time()
-    out = np.asarray(ev(genomes, lkeys, jnp.float32(eta), jnp.float32(tau_e)))   # [nets, 5]
+    args = (genomes, lkeys, jnp.float32(eta), jnp.float32(tau_e))
+    if a.both_mappings:
+        o2 = np.asarray(ev(*args, jnp.arange(2)))
+        worst, gap = o2[:, :, 1].min(0), np.abs(o2[0, :, 1] - o2[1, :, 1])
+        out = o2.mean(0)                                                     # [nets, 5]
+    else:
+        out = np.asarray(ev(*args))                                          # [nets, 5]
     acc, fin, rea, sil, hz = out.T
     sg = c_s.plasticity.np_sigma
     rows.append({"sigma": sg, "eta": eta, "tau_elig": tau_e, "acc": float(acc.mean()), "final": float(fin.mean()),
                  "final_sd": float(fin.std()), "reached": float(rea.mean()),
                  "silent": float(sil.mean()), "rate_hz": float(hz.mean()),
                  "final_per_net": fin.round(3).tolist()})
+    extra = ""
+    if a.both_mappings:
+        rows[-1].update(learners=int((worst >= 0.7).sum()), habit_gap=float(gap.mean()),
+                        worst_per_net=worst.round(3).tolist())
+        extra = f"  learners {int((worst >= 0.7).sum())}/{a.nets}  gap {gap.mean():.2f}"
     print(f"{sg:6.3f} {eta:8.0e} {tau_e:6.0f} | {acc.mean():5.3f} {fin.mean():5.3f} {fin.std():5.3f} "
-          f"{rea.mean():5.2f} {sil.mean():6.1%} {hz.mean():5.1f}  ({time.time() - t0:.0f}s)", flush=True)
+          f"{rea.mean():5.2f} {sil.mean():6.1%} {hz.mean():5.1f}{extra}  ({time.time() - t0:.0f}s)", flush=True)
 result = {"rule": a.rule, "set": a.set, "nets": a.nets, "trials": cfg.task.n_trials, "rows": rows}
 if a.json:
     Path(a.json).write_text(json.dumps(result, indent=1))
@@ -95,7 +113,7 @@ if a.output_dir:   # forge-queue contract files
     import csv
     od = Path(a.output_dir); od.mkdir(parents=True, exist_ok=True)
     (od / "results.json").write_text(json.dumps(result, indent=1))
-    keys = [k for k in rows[0] if k != "final_per_net"]
+    keys = [k for k in rows[0] if not k.endswith("_per_net")]
     with open(od / "records.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=keys); w.writeheader()
         for r in rows:

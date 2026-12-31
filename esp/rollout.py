@@ -57,13 +57,13 @@ class Carry(NamedTuple):
     ground: jnp.ndarray       # [2] (value, env steps left) of the held grounding pulse
 
 
-def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig):
-    fitness, metrics, _ = lifetime(genome, key, cfg)
+def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig, flip=None):
+    fitness, metrics, _ = lifetime(genome, key, cfg, flip=flip)
     return fitness, metrics
 
 
 def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool = False,
-             rp=None, baseline_decay=None, readout_w=None, delta_theta=None):
+             rp=None, baseline_decay=None, readout_w=None, delta_theta=None, flip=None):
     """rollout plus (phenotype, final carry) — for analysis and tests.
 
     rp (RuleParams, physical units) replaces the genome's decoded rule params, and
@@ -71,6 +71,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     traced, for the no-evolution meta-parameter search (esp/search.py).
     readout_w ([H, n_out], diagnostics) replaces the initial hidden → output weights.
     delta_theta ([N], diagnostics) replaces the per-neuron adaptation jump.
+    flip (int 0/1, evidence) forces the cue→action mapping instead of drawing it.
 
     record=True also returns a per-env-step trace dict (diagnostics; costs memory):
       start (bool), a_after_reset (Σ adaptation right after any reset), m (third factor
@@ -235,6 +236,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         return c, ys
 
     env_state, obs = task.reset(k_env, cfg)
+    if flip is not None:   # the observation does not depend on the mapping
+        env_state = env_state._replace(flip=jnp.asarray(flip, jnp.int32))
     zero = jnp.zeros((), jnp.float32)
     c0 = Carry(
         neuron=alif.init_state(cfg.n_neurons), w=ph.w0, traces=plasticity.init_traces(cfg),
@@ -293,7 +296,10 @@ def make_population_eval(cfg: ExperimentConfig):
     P, E = cfg.evo.population_size, cfg.evo.n_evals
 
     def per_genome(g, keys):
-        f, m = jax.vmap(lambda k: rollout(g, k, cfg))(keys)
+        if cfg.evo.balance_mapping:
+            f, m = jax.vmap(lambda k, fl: rollout(g, k, cfg, fl))(keys, jnp.arange(E) % 2)
+        else:
+            f, m = jax.vmap(lambda k: rollout(g, k, cfg))(keys)
         return jnp.mean(f), jax.tree_util.tree_map(jnp.mean, m)
 
     @jax.jit

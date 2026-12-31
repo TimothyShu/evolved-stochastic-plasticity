@@ -40,6 +40,7 @@ params:
   - {name: etas,          type: str,   default: "1e-4,3e-4,1e-3,3e-3,1e-2", help: "npcheck: learning rates"}
   - {name: tau-elig,      type: str,   default: "500,2000", help: "npcheck: eligibility taus (ms)"}
   - {name: sigmas,        type: str,   default: "", help: "npcheck: np_sigma values (node_perturbation)"}
+  - {name: both-mappings, type: int,  default: 0,  help: "npcheck: 1 = every net on both cue-action mappings"}
   - {name: nets,          type: int,   default: 32,  help: "npcheck: random networks per cell"}
   # benchmark mode (Stage 0 gate)
   - {name: hidden,        type: str,   default: "64,256,512", help: "benchmark: hidden sizes"}

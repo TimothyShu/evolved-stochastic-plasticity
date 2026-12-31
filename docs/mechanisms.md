@@ -34,6 +34,8 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | Key | Values (default) | Status | Notes |
 |---|---|---|---|
 | `kind` | external, dopamine (external) | external adopted; dopamine **negative as built** (1 s delay: 0.481, 0.436 vs external 0.497, 0.523; pool carries the cue burst, not reward) | dopamine (Stage 3b): the last `n_da` hidden slots are a pool whose filtered rate minus a slow tonic baseline is the modulator, every env step; reward reaches it only via frozen grounding inputs; gene `k_da` ∈ [−1, 1] scales plasticity onto the pool |
+| `da_reward_w` | 0–w_max (0) | untested in evolution | innate frozen reward → pool weight; bans input → pool edges, pool born as a pure reward relay (0.5: m +2.29 correct, −0.06 wrong, ~0 at the cue) |
+| `genome.da_k_range` / gene `k_da` | [−1, 1] | **flawed** | reuses the covariance rule on the pool's own synapses, where post deviation ≈ m, so Δw ∝ ~m² and cannot follow the sign of the error; replace with a pre-trace × δ rule |
 | `n_da`, `da_tau_ms`, `da_tau_base_ms`, `da_ref_hz` | 8, 50, 2000, 20 | — | pool size, rate filter, tonic-baseline window, scale |
 | `baseline_trials` | ≥ 0 (0; Stage 2–3 configs use 10) | adopted | r̄ EMA window in trials |
 
@@ -57,6 +59,7 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | `prune_isolated` | bool (true) | off in Stage 2–3 | one-way node death; drifts without selection | sparse large networks |
 | `edge_frac`, `dist_frac`, `rate_frac`, `shortcut_frac` | ≥ 0 (0) | mostly unused | rate/shortcut costs had no visible effect | wiring/energy costs for large networks (ctrnn_lattice_evo found pruning costs helpful) |
 | `weight_mut_mode`, `weight_mut_prob` | additive/multiplicative, 0–1 | multiplicative sparse fixes the ratchet | additive σ = 0.1 on all weights ratchets | needed whenever weights are inherited |
+| `balance_mapping` | bool (false) | new | n_evals/2 lifetimes of each cue→action mapping | a fixed habit scores ~0.5 instead of winning by the draw |
 | `task_stages` | ((gen, k), …) | **negative** | 1→7 (three-factor) and 3→5→7 (covariance) both failed to raise capacity | longer stages; multi-task curricula |
 
 ## Task (`task.*`)

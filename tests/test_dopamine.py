@@ -116,3 +116,57 @@ def test_k_da_gene():
     r = decode_rule(jnp.array([0.5] * N_PRE_DA + [1.0]), cfg)
     assert float(r.k_da) == pytest.approx(1.0)
     assert float(decode_rule(jnp.array([0.5] * N_PRE_DA), cfg).kappa) == pytest.approx(2.0)
+
+
+# ── innate reward wiring + balanced mappings ─────────────────────────────────
+
+INNATE = {"neuromod.kind": "dopamine", "neuromod.da_reward_w": 0.5, "task.reward_delay_ms": 0.0}
+
+
+def test_innate_wiring_at_birth_and_under_mutation():
+    from esp.evo.mutation import mutate
+    cfg = load_config(CFG, INNATE)
+    da, n_obs_in = np.asarray(neuromod.da_slots(cfg)), cfg.n_obs * cfg.io.in_pop
+    g = random_genome(jax.random.PRNGKey(0), cfg)
+    assert not np.asarray(g.edge_mask)[:, da].any()               # born a pure relay
+    m = jax.jit(lambda k, g: mutate(k, g, cfg))
+    for i in range(150):
+        g = m(jax.random.PRNGKey(i), g)
+    assert not np.asarray(g.edge_mask)[:cfg.n_in, da].any()       # never an evolvable input → pool edge
+    assert np.asarray(g.edge_mask)[cfg.n_in:, da].any()           # evolution can add prediction
+    ph = decode(g, jax.random.PRNGKey(1), cfg)
+    np.testing.assert_allclose(np.asarray(ph.w0)[n_obs_in:cfg.n_in][:, da], 0.5)
+    assert not np.asarray(ph.plastic_mask)[n_obs_in:cfg.n_in].any()
+
+
+def test_innate_pool_signals_reward_not_cue():
+    cfg = load_config(CFG, {**INNATE, "task.n_trials": 20})
+    tm = ev.timing(cfg)
+    g = random_genome(jax.random.PRNGKey(0), cfg)
+    _, m, _, ys = lifetime(g, jax.random.PRNGKey(1), cfg, rp=rp(eta=0.0), record=True)
+    M = np.asarray(ys["m"])[:20 * tm.trial].reshape(20, tm.trial)
+    ok = np.asarray(m["outcomes"]).astype(bool)
+    w = slice(tm.go_end + 1, tm.go_end + 21)
+    assert ok.any() and (~ok).any()
+    assert M[ok][:, w].mean() > M[~ok][:, w].mean() + 1.0
+    assert abs(M[:, :tm.cue_period].mean()) < 0.3
+
+
+def test_forced_flip_and_balanced_eval():
+    from esp.rollout import make_population_eval, rollout
+    cfg = load_config(CFG, {"plasticity.rule": "identity", "task.reward_delay_ms": 0.0, "task.n_trials": 12,
+                            "evo.population_size": 2, "evo.tournament_size": 2, "evo.n_evals": 4, "evo.balance_mapping": True})
+    g = random_genome(jax.random.PRNGKey(0), cfg)
+    k = jax.random.PRNGKey(4)
+    a, b = (np.asarray(rollout(g, k, cfg, f)[1]["outcomes"]) for f in (0, 1))
+    drawn = np.asarray(rollout(g, k, cfg)[1]["outcomes"])
+    assert np.array_equal(drawn, a) or np.array_equal(drawn, b)
+    assert (a + b <= 1).all() and (a + b).sum() > 0       # same choices, opposite reward (silent = both 0)
+    pop = jax.tree_util.tree_map(lambda x: jnp.stack([x, x]), g)
+    key = jax.random.PRNGKey(7)
+    f, _ = make_population_eval(cfg)(pop, key)
+    keys = jax.random.split(key, 8).reshape(2, 4, -1)
+    want = np.mean([float(rollout(g, keys[0, e], cfg, e % 2)[0]) for e in range(4)])
+    assert float(f[0]) == pytest.approx(want, rel=1e-5)
+    with pytest.raises(ValueError, match="balance_mapping"):
+        load_config(CFG, {"evo.balance_mapping": True, "evo.n_evals": 3})
