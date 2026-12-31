@@ -156,7 +156,9 @@ dth_hid = np.where(np.arange(N) < H, _dj, 0.0)
 dth_out = np.where(np.arange(N) >= H, _dj, 0.0)
 variants = {
     "evolved": (cfg, g),
-    "no_plasticity": (replace(cfg, **{"plasticity.rule": "identity"}), g),
+    # dopamine needs a plastic rule in the config: freeze every synapse instead
+    "no_plasticity": ((cfg, P(np.zeros_like(into_out))) if cfg.neuromod.kind == "dopamine"
+                      else (replace(cfg, **{"plasticity.rule": "identity"}), g)),
     "readout_only": (cfg, P(into_out)),          # every synapse INTO outputs (hidden + input)
     "no_readout": (cfg, P(~into_out)),
     "hid->out_only": (cfg, P(hid_out)),
@@ -213,4 +215,5 @@ if cfg.task.random_mapping and cfg.n_actions == 2:
         m = jax.jit(jax.vmap(lambda k, c=c, gg=gg: lifetime(gg, k, c)[1]))(keys)
         out = np.asarray(m["outcomes"])
         print(f"mapping {'A' if fl == 0 else 'B (pools swapped)'}: acc {out.mean():.2f} "
-              f"final {np.asarray(m['final_acc']).mean():.2f} first {B} trials {out[:, :B].mean():.2f}")
+              f"final {np.asarray(m['final_acc']).mean():.2f} first {B} trials {out[:, :B].mean():.2f}  "
+              f"SD across lifetimes {out.mean(1).std():.2f}")

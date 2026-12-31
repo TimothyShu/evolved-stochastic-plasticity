@@ -33,7 +33,7 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 
 | Key | Values (default) | Status | Notes |
 |---|---|---|---|
-| `kind` | external, dopamine (external) | external adopted; dopamine **untested** | dopamine (Stage 3b): the last `n_da` hidden slots are a pool whose filtered rate minus a slow tonic baseline is the modulator, every env step; reward reaches it only via frozen grounding inputs; gene `k_da` ∈ [−1, 1] scales plasticity onto the pool |
+| `kind` | external, dopamine (external) | external adopted; dopamine **negative as built** (1 s delay: 0.481, 0.436 vs external 0.497, 0.523; pool carries the cue burst, not reward) | dopamine (Stage 3b): the last `n_da` hidden slots are a pool whose filtered rate minus a slow tonic baseline is the modulator, every env step; reward reaches it only via frozen grounding inputs; gene `k_da` ∈ [−1, 1] scales plasticity onto the pool |
 | `n_da`, `da_tau_ms`, `da_tau_base_ms`, `da_ref_hz` | 8, 50, 2000, 20 | — | pool size, rate filter, tonic-baseline window, scale |
 | `baseline_trials` | ≥ 0 (0; Stage 2–3 configs use 10) | adopted | r̄ EMA window in trials |
 
