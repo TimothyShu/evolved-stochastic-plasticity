@@ -41,6 +41,7 @@ params:
   - {name: tau-elig,      type: str,   default: "500,2000", help: "npcheck: eligibility taus (ms)"}
   - {name: sigmas,        type: str,   default: "", help: "npcheck: np_sigma values (node_perturbation)"}
   - {name: both-mappings, type: int,  default: 0,  help: "npcheck: 1 = every net on both cue-action mappings"}
+  - {name: baseline-trials, type: float, default: 10, help: "npcheck: reward-baseline window in trials (external delta); 1000000 = reward only, no baseline"}
   - {name: nets,          type: int,   default: 32,  help: "npcheck: random networks per cell"}
   # benchmark mode (Stage 0 gate)
   - {name: hidden,        type: str,   default: "64,256,512", help: "benchmark: hidden sizes"}
