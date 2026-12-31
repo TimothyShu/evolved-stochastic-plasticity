@@ -137,6 +137,11 @@ class NeuromodConfig:
     # the pool is born without hidden/output afferents, so at birth it relays reward only.
     # Evolution may add hidden → pool edges (reward prediction). 0 = off (evolved wiring).
     da_reward_w: float = 0.0
+    # What the pool's rate is compared with. tonic: its own slow average (da_tau_base_ms).
+    # phase (DIAGNOSTIC, not biological): its average at the same time-in-trial over the last
+    # ~baseline_trials trials, so E[m] → 0 at every moment of the trial — what an ideal,
+    # time-only critic would deliver. Tests whether a critic could rescue the pool.
+    da_baseline: str = "tonic"
 
 
 @dataclass(frozen=True)
@@ -511,6 +516,10 @@ def check_dt(cfg: ExperimentConfig) -> None:
                              "init_hidden_active = n_hidden_max, node ops and prune_isolated off")
         if min(nm.da_tau_ms, nm.da_tau_base_ms, nm.da_ref_hz) <= 0:
             raise ValueError("neuromod da_tau_ms, da_tau_base_ms, da_ref_hz must be > 0")
+    if nm.da_baseline not in ("tonic", "phase"):
+        raise ValueError("neuromod.da_baseline must be tonic|phase")
+    if nm.da_baseline == "phase" and (nm.kind != "dopamine" or nm.baseline_trials <= 0):
+        raise ValueError("neuromod.da_baseline = phase needs kind dopamine and baseline_trials > 0")
     if nm.da_reward_w < 0 or nm.da_reward_w > pc.w_max:
         raise ValueError("neuromod.da_reward_w must be in [0, plasticity.w_max]")
     if nm.da_reward_w and nm.kind != "dopamine":

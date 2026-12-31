@@ -170,3 +170,18 @@ def test_forced_flip_and_balanced_eval():
     assert float(f[0]) == pytest.approx(want, rel=1e-5)
     with pytest.raises(ValueError, match="balance_mapping"):
         load_config(CFG, {"evo.balance_mapping": True, "evo.n_evals": 3})
+
+
+def test_phase_baseline_by_hand():
+    cfg = load_config(CFG, {**INNATE, "neuromod.da_baseline": "phase", "neuromod.baseline_trials": 10.0})
+    T, d = neuromod.trial_steps(cfg), math.exp(-0.1)
+    st = neuromod.init(cfg)
+    assert st.shape == (3 + T,)
+    ms = []
+    for t in range(2 * T + 1):       # a burst only at phase 5 of every trial
+        st, m = neuromod.modulate_dopamine(st, jnp.float32(5.0 if t % T == 5 else 0.0), cfg)
+        ms.append(float(m))
+    assert ms[5] > 0 and ms[T + 5] == pytest.approx(d * ms[5], rel=1e-3)   # expected burst shrinks
+    assert ms[4] == 0.0
+    with pytest.raises(ValueError, match="phase"):
+        load_config(CFG, {**INNATE, "neuromod.da_baseline": "phase", "neuromod.baseline_trials": 0.0})

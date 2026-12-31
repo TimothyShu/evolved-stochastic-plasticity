@@ -33,8 +33,14 @@ from .config import ExperimentConfig
 
 def init(cfg: ExperimentConfig) -> jnp.ndarray:
     if cfg.neuromod.kind == "dopamine":
-        return jnp.zeros(3, jnp.float32)  # (filtered pool rate f, tonic baseline b, steps n)
+        n = 3 + (trial_steps(cfg) if cfg.neuromod.da_baseline == "phase" else 0)
+        return jnp.zeros(n, jnp.float32)  # (filtered pool rate f, tonic baseline b, steps n[, per-phase means])
     return jnp.zeros((), jnp.float32)   # running reward baseline r̄
+
+
+def trial_steps(cfg: ExperimentConfig) -> int:
+    from .tasks import evidence   # local: tasks import config only
+    return evidence.timing(cfg).trial
 
 
 def da_slots(cfg: ExperimentConfig) -> jnp.ndarray:
@@ -54,6 +60,12 @@ def modulate_dopamine(state: jnp.ndarray, pool_spikes: jnp.ndarray, cfg: Experim
     b = c * state[1] + (1.0 - c) * f
     n = state[2] + 1.0
     b_hat = b / (1.0 - c ** n)
+    if nm.da_baseline == "phase":   # trials have a fixed length: phase = env step mod trial
+        ph = jnp.mod(state[2], trial_steps(cfg)).astype(jnp.int32) + 3
+        d = math.exp(-1.0 / nm.baseline_trials)
+        m = (f - state[ph]) / nm.da_ref_hz
+        new = state.at[ph].set(d * state[ph] + (1.0 - d) * f)
+        return new.at[:3].set(jnp.stack([f, b, n])), m
     m = (f - b_hat) / nm.da_ref_hz
     return jnp.stack([f, b, n]), m
 
