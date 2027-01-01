@@ -26,7 +26,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from . import io, meta as meta_mod, metrics as lmetrics, neuromod, noise as noise_mod, plasticity, tasks
+from . import critic as critic_mod, io, meta as meta_mod, metrics as lmetrics, neuromod, noise as noise_mod, plasticity, tasks
 from .config import ExperimentConfig
 from .genome import Genome, decode
 from .substrate import alif
@@ -55,6 +55,7 @@ class Carry(NamedTuple):
     meta: meta_mod.MetaState  # per-neuron metaplasticity state (inert unless plasticity.meta)
     da_cnt: jnp.ndarray       # dopamine-pool spikes in the current env step (neuromod dopamine)
     ground: jnp.ndarray       # [2] (value, env steps left) of the held grounding pulse
+    critic: critic_mod.CriticState  # learned reward prediction (zero-size unless neuromod.critic = td)
 
 
 def rollout(genome: Genome, key: jax.Array, cfg: ExperimentConfig, flip=None):
@@ -103,6 +104,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
     dopamine = cfg.neuromod.kind == "dopamine"
     if dopamine:
         da_mask = neuromod.da_slots(cfg)
+    td, progress = cfg.neuromod.critic == "td", cfg.neuromod.critic == "progress"
+    n_crit = critic_mod.n_inputs(cfg)
     env_ms = cfg.dt * cfg.task.substeps
     hold_steps = max(1, int(round(cfg.io.reward_hold_ms / env_ms))) if cfg.io.reward_hold_ms > 0 else 0
     n_out = cfg.genome.n_out
@@ -150,6 +153,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
                        n_spikes=c.n_spikes + jnp.sum(z), step_out=c.step_out + z[-n_out:])
         if use_meta:
             c = c._replace(meta=c.meta._replace(cnt=c.meta.cnt + z))
+        if td:
+            c = c._replace(critic=c.critic._replace(cnt=c.critic.cnt + x[:n_crit]))
         if dopamine:
             c = c._replace(da_cnt=c.da_cnt + jnp.sum(jnp.where(da_mask, z, 0.0)))
         return c, (z if full else None)
@@ -178,7 +183,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         return c._replace(neuron=sel(alif.init_state(cfg.n_neurons), c.neuron),
                           readout=sel(jnp.zeros(n_out, jnp.float32), c.readout),
                           traces=sel(fresh_tr, c.traces),
-                          meta=meta_mod.reset_trial(c.meta, start) if use_meta else c.meta)
+                          meta=meta_mod.reset_trial(c.meta, start) if use_meta else c.meta,
+                          critic=critic_mod.reset_trial(c.critic, start) if td else c.critic)
 
     def env_step(c: Carry, _):
         if trial:
@@ -202,6 +208,13 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
                 mod_state, m = neuromod.modulate_dopamine(c.mod_state, c.da_cnt, cfg, reward,
                                                           ev.reward_event)
                 c = c._replace(da_cnt=jnp.zeros((), jnp.float32))
+            elif td:       # δ = r + γV − V_prev every env step; no r̄
+                mod_state = c.mod_state
+                crit, m = critic_mod.step(c.critic, reward, cfg)
+                c = c._replace(critic=crit)
+            elif progress:   # control: the task's own closer/further signal, minus its mean
+                mod_state, m = neuromod.modulate(c.mod_state, env_state.last_progress, cfg,
+                                                 env_state.last_move, baseline_decay)
             else:
                 mod_state, m = neuromod.modulate(c.mod_state, reward, cfg, ev.reward_event,
                                                  baseline_decay)
@@ -232,6 +245,8 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
               "hidden_spikes": hidden_step, "out_spikes": out_step}
         if full:   # per-neuron spike counts this env step + the task state after it
             ys["spike_counts"] = jnp.sum(zs, 0).astype(jnp.uint8)
+        if td:
+            ys["v"] = c.critic.v
         if full or record == "env":   # the task state after each env step (no spike arrays)
             ys["env"] = env_state
         return c, ys
@@ -248,6 +263,7 @@ def lifetime(genome: Genome, key: jax.Array, cfg: ExperimentConfig, record: bool
         outcomes=jnp.zeros(n_trials, jnp.float32), trial_idx=jnp.zeros((), jnp.int32),
         meta=meta_mod.init(cfg.n_neurons),
         da_cnt=jnp.zeros((), jnp.float32), ground=jnp.zeros(2, jnp.float32),
+        critic=critic_mod.init(cfg),
     )
     c, ys = jax.lax.scan(env_step, c0, None, length=horizon)
 

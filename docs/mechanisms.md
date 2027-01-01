@@ -15,6 +15,7 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 |---|---|---|---|---|
 | `rule` | identity, three_factor, stdp, perturbation, node_perturbation (identity) | node_perturbation **adopted** | Covariance rule (node_perturbation + deviation) learns on random nets (8/32 vs 0/32 for STDP), graded 3-cue accumulation 4/4; three_factor only shallow/presence code; perturbation (weight noise) at chance | three_factor's coincidence credit may suit timing-precise tasks; keep as comparison |
 | `np_signal` | noise, deviation (noise) | deviation **adopted** | noise (credit from injected ξ) did not learn at 200 trials | exact node perturbation is unbiased; could win with longer lifetimes or fewer, larger units |
+| `elig_rise_ms` | ≥ 0 (0) | new | navigation, offline estimate: 200 ms cuts the critic's outcome-independent push 16× (1.88 → 0.12 per trial, ⟨z⟩ at 200 ms) | needed when δ coincides with the burst caused by a new input |
 | `np_sigma` | ≥ 0 (0) | neutral | 0–0.05 no effect with deviation | explicit exploration if intrinsic variability is too low (quiet or very large networks) |
 | `bounds` | hard, soft (hard) | soft **adopted** | hard floor ratchets weights up; soft bounds stable | — |
 | `forgetting` | bool (false) | untested in Stage 3 | — | weight decay toward a prior: interference control for multi-task memory |
@@ -72,9 +73,19 @@ Status key: **adopted** (part of the current baseline), **neutral** (no measurab
 | `cue_slots`, `cue_schedule` | | test bed | fixed slot timing; within-lifetime curricula |
 | `reward_delay_ms` | ≥ 0 (0) | test bed | reward arrives this long after the decision (credit-gap test) |
 
+| `name: corridor` (`corridor_len`, `corridor_max_moves`, `corridor_layout`, `move_ms`) | goal, doors (goal) | test bed | navigation with reward only at the goal; `doors` = per-place random button map, so credit must reach each place separately |
+
+## Reward prediction (`neuromod.critic*`, `esp/critic.py`)
+
+| Key | Values (default) | Status | Notes |
+|---|---|---|---|
+| `critic` | none, td, progress (none) | new | td: δ = r + γV(now) − V(before), V learned by pre-trace × δ (replaces r̄). Scripted walker: V falls by x per move, good vs bad moves d′ 1.2–2.0. progress: unlearned upper-bound control. Not yet wired into the dopamine pool |
+| `critic_x`, `critic_mu`, `critic_tau_ms`, `critic_v_ms` | (0.9, 0.3, 600, 50) | hand-set | target fraction per move, learning rate, closeness trace, input smoothing; not genes yet |
+
 ## Diagnostics (`scripts/`)
 
 `analyse_best.py` (ablations, margin and minority-position splits, `--from-trial`),
 `decodability.py`, `diag/decode_evolved.py`, `diag/oracle_readout.py`,
 `diag/np_check.py` (rule on fixed random networks), `diag/lattice_rates.py`,
+`diag/corridor_check.py` (navigation arms on fixed random networks),
 `rule_search.py` (rule meta-parameters on a fixed genome).

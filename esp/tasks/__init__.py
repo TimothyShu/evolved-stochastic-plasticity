@@ -4,10 +4,11 @@ Optional trial interface (n_trials, horizon, events): see tasks/base.py."""
 
 from types import ModuleType
 
-from . import evidence, reflex
+from . import corridor, evidence, reflex
 from .base import TrialEvents
 
-_REGISTRY: dict[str, ModuleType] = {"reflex": reflex, "evidence": evidence}
+_REGISTRY: dict[str, ModuleType] = {"reflex": reflex, "evidence": evidence,
+                                   "corridor": corridor}
 
 
 def get(name: str) -> ModuleType:

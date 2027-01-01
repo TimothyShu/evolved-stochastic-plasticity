@@ -1,0 +1,80 @@
+# Stage 3b, step 2 — NAVIGATION with a distant reward (1 Jan 2027). A corridor of 5 places,
+# reward only at the far end; at each place it is random per lifetime which button leads
+# forward (task.corridor_layout=doors), so credit has to reach every place separately.
+# Synapse traces are capped at 200 ms, less than one move (300 ms).
+# Arms: neuromod.critic = none (reward only) | td (learned critic) | progress (upper bound);
+#       plasticity.rule=identity is the no-learning floor.
+name: stage3b_corridor
+seed: 0
+dt: 1.0
+scan_unroll: 10
+alif:
+  tau_m: 20.0
+  tau_a: 2000.0
+  t_ref: 2.0
+  v_th: 1.0
+  delta_theta: 0.1
+io:
+  encoder: poisson
+  decoder: counts
+  in_pop: 10
+  r_max: 40.0
+  tau_readout: 20.0
+  n_reward_channels: 0
+  out_pool: 16
+plasticity:
+  rule: node_perturbation
+  bounds: soft
+  soft_bound_factor: 2.0
+  w_max: 2.0
+  noise_sigma: 0.0
+  forgetting: false
+  noise_dist: rademacher
+  np_signal: deviation
+neuromod:
+  kind: external
+  baseline_trials: 10.0
+  n_da: 8
+  da_tau_ms: 50.0
+  da_tau_base_ms: 2000.0
+  da_ref_hz: 20.0
+genome:
+  decoder: direct
+  n_hidden_max: 64
+  n_out: 32
+  init_hidden_active: 64
+  init_edge_density: 0.15
+  inherit_weights: false
+  w_init_std: 0.3
+  frac_inhibitory: 0.2
+  tau_elig_range:
+  - 20.0
+  - 200.0
+  eta_scale: log
+  eta_range:
+  - 1.0e-05
+  - 0.1
+task:
+  name: corridor
+  substeps: 10
+  n_trials: 200
+  corridor_len: 5
+  corridor_max_moves: 8
+  corridor_layout: doors
+  move_ms: 300.0
+  iti_ms: 300.0
+  criterion_window: 20
+  criterion_acc: 0.8
+  final_window: 50
+evo:
+  population_size: 256
+  tournament_size: 4
+  n_evals: 4
+  n_generations: 50
+  edge_ops: churn
+  edge_churn: 0.003
+  prune_isolated: false
+  add_node_prob: 0.0
+  remove_node_prob: 0.0
+  C0_edge: null
+  C0_wiring: null

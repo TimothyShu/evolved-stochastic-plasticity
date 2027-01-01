@@ -5,7 +5,7 @@ name: esp
 description: evolved-stochastic-plasticity — evolved SNN structure + online three-factor plasticity
 venv: ~/jax-env
 params:
-  - {name: mode,          type: enum,  choices: [evolve, benchmark, search, npcheck], default: evolve}
+  - {name: mode,          type: enum,  choices: [evolve, benchmark, search, npcheck, corridor], default: evolve}
   - {name: config,        type: str,   default: "", help: "empty = per-mode default (search: configs/stage1_evidence.yaml, else stage0_reflex)"}
   - {name: set,           type: str,   default: "", help: "dotted overrides, space-separated: plasticity.rule=three_factor evo.n_evals=8"}
   # evolve mode
@@ -43,6 +43,8 @@ params:
   - {name: both-mappings, type: int,  default: 0,  help: "npcheck: 1 = every net on both cue-action mappings"}
   - {name: baseline-trials, type: float, default: 10, help: "npcheck: reward-baseline window in trials (external delta); 1000000 = reward only, no baseline"}
   - {name: nets,          type: int,   default: 32,  help: "npcheck: random networks per cell"}
+  # corridor mode (navigation arms; uses etas, tau-elig, nets, seed, set)
+  - {name: arms,          type: str,   default: "none,reward,critic,progress", help: "corridor: which teaching signals to compare"}
   # benchmark mode (Stage 0 gate)
   - {name: hidden,        type: str,   default: "64,256,512", help: "benchmark: hidden sizes"}
   - {name: pop,           type: str,   default: "256,1024,4096", help: "benchmark: population sizes"}

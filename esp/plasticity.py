@@ -96,6 +96,7 @@ class Traces(NamedTuple):
     x_pre: jnp.ndarray    # [n_pre]
     x_post: jnp.ndarray   # [N]
     elig: jnp.ndarray     # [n_pre, N]  (shape (0, 0) for identity: nothing carried)
+    rise: jnp.ndarray | None = None   # [n_pre, N] first stage, only with plasticity.elig_rise_ms > 0
 
 
 RULES = ("identity", "three_factor", "stdp", "perturbation", "node_perturbation")
@@ -122,6 +123,8 @@ def init_traces(cfg: ExperimentConfig) -> Traces:
         x_post=jnp.zeros(cfg.n_neurons, jnp.float32),
         elig=(jnp.zeros((cfg.n_pre, cfg.n_neurons), jnp.float32)
               if rule in ("three_factor", "node_perturbation") else empty),
+        rise=(jnp.zeros((cfg.n_pre, cfg.n_neurons), jnp.float32)
+              if cfg.plasticity.elig_rise_ms > 0 else None),
     )
 
 
@@ -155,7 +158,12 @@ def update(
         x_pre = d_pre * traces.x_pre + pre
         mean = d_post * traces.x_post + (1.0 - d_post) * post    # ⟨z⟩, spikes per step
         dev = node_noise if cfg.plasticity.np_signal == "noise" else post - mean
-        traces = Traces(x_pre=x_pre, x_post=mean, elig=d_e * traces.elig + jnp.outer(x_pre, dev))
+        new = jnp.outer(x_pre, dev)
+        rise = traces.rise
+        if cfg.plasticity.elig_rise_ms > 0:   # coincidences enter e gradually, area unchanged
+            d_r = math.exp(-dt / cfg.plasticity.elig_rise_ms)
+            new, rise = (1.0 - d_r) * rise, d_r * rise + new
+        traces = Traces(x_pre=x_pre, x_post=mean, elig=d_e * traces.elig + new, rise=rise)
         dw = rp.eta * modulator * traces.elig
         if post_gain is not None:
             dw = dw * post_gain[None, :]

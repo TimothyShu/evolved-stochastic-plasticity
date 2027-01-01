@@ -99,6 +99,11 @@ class PlasticityConfig:
     # τ_post (Miconi 2017 style: no access to the noise needed). Local; δ is the only global.
     np_sigma: float = 0.0
     np_signal: str = "noise"
+    # Eligibility rise time (node_perturbation): a pre/post coincidence becomes eligible only
+    # gradually, over ~this many ms, before decaying with τ_elig. 0 = at once. Needed when δ
+    # rises together with the burst a NEW input causes (navigation with a critic): without it
+    # the burst takes the credit due to the earlier action (scripts/diag/credit_overlap.py).
+    elig_rise_ms: float = 0.0
     # Metaplasticity (Stage 3, esp/meta.py): each post neuron j scales its own step,
     #   η_j = η · exp(clip(k_s·S − k_r·(r̄_j − ½), ±meta_log_gain_max)),
     # r̄_j = reward rate weighted by j's own spikes per trial (EMA over tau_r trials),
@@ -144,6 +149,16 @@ class NeuromodConfig:
     # external (CONTROL): same network and pool wiring, but the broadcast signal is the external
     # δ = r − r̄ — separates the cost of the pool's signal from the cost of its wiring.
     da_baseline: str = "tonic"
+    # Learned reward prediction inside δ (esp/critic.py; kind external for now). none: δ = r − r̄,
+    # one running average. td: δ = r + γV(now) − V(before), V learned from the inputs by a local
+    # rule (REPLACES r̄: subtracting both would count the prediction twice). progress (CONTROL,
+    # not learned): the task says whether each move went closer (+1) or further (−1), minus its
+    # running mean — an upper bound on what any critic could deliver (corridor only).
+    critic: str = "none"
+    critic_x: float = 0.9           # target: share of the reward response one move earlier
+    critic_mu: float = 0.3          # critic learning rate
+    critic_tau_ms: float = 600.0    # closeness trace: how far back a reward reaches directly
+    critic_v_ms: float = 50.0       # smoothing of the inputs read by the critic
 
 
 @dataclass(frozen=True)
@@ -248,6 +263,11 @@ class TaskConfig:
     cue_schedule: tuple = ()        # evidence: ((trial_start, k), ...) active cues per trial (within-lifetime curriculum)
     reversal_every: int = 0         # evidence: invert the cue→action mapping every N trials (0 = never)
     random_mapping: bool = False    # evidence: cue→action mapping drawn per lifetime (Stage 2 validity control)
+    # corridor (Stage 3b navigation, esp/tasks/corridor.py)
+    corridor_len: int = 7           # places
+    corridor_max_moves: int = 12    # moves per trial
+    corridor_layout: str = "goal"   # goal (goal place moves per lifetime) | doors (per-place button map)
+    move_ms: float = 300.0          # one decision every move_ms
     switch_every: int = 10      # reflex: cue changes every N env steps
     grace_steps: int = 2        # reflex: env steps after a switch that aren't scored
 
@@ -485,6 +505,8 @@ def check_dt(cfg: ExperimentConfig) -> None:
                          "perturbation, node_perturbation)")
     if pc.np_signal not in ("noise", "deviation"):
         raise ValueError("plasticity.np_signal must be noise|deviation")
+    if pc.elig_rise_ms < 0 or (pc.elig_rise_ms and pc.rule not in ("node_perturbation", "identity")):
+        raise ValueError("plasticity.elig_rise_ms must be >= 0 and needs rule node_perturbation")
     if pc.np_sigma < 0:
         raise ValueError("plasticity.np_sigma must be >= 0")
     if pc.rule == "node_perturbation":
@@ -522,6 +544,26 @@ def check_dt(cfg: ExperimentConfig) -> None:
         raise ValueError("neuromod.da_baseline must be tonic|phase|external")
     if nm.da_baseline != "tonic" and (nm.kind != "dopamine" or nm.baseline_trials <= 0):
         raise ValueError("neuromod.da_baseline = phase|external needs kind dopamine and baseline_trials > 0")
+    if nm.critic not in ("none", "td", "progress"):
+        raise ValueError("neuromod.critic must be none|td|progress")
+    if nm.critic != "none":
+        if nm.kind != "external":
+            raise ValueError("neuromod.critic is not wired into the dopamine pool yet: use kind external")
+        if cfg.task.name != "corridor":
+            raise ValueError("neuromod.critic needs task corridor")
+        if pc.rule not in ("three_factor", "node_perturbation"):
+            raise ValueError("neuromod.critic needs rule three_factor or node_perturbation")
+        if pc.meta:
+            raise ValueError("neuromod.critic and plasticity.meta cannot be combined yet")
+        if not 0 < nm.critic_x <= 1 or nm.critic_mu < 0 or min(nm.critic_tau_ms, nm.critic_v_ms) <= 0:
+            raise ValueError("neuromod critic_x must be in (0, 1], critic_mu >= 0, critic time constants > 0")
+    if tc.name == "corridor":
+        if tc.corridor_layout not in ("goal", "doors"):
+            raise ValueError("task.corridor_layout must be goal|doors")
+        if tc.corridor_len < 3 or tc.corridor_max_moves < 1:
+            raise ValueError("task corridor needs corridor_len >= 3 and corridor_max_moves >= 1")
+        if cfg.io.decoder != "counts" or cfg.genome.n_out != 2 * cfg.io.out_pool:
+            raise ValueError("task corridor needs io.decoder counts and two output pools")
     if nm.da_reward_w < 0 or nm.da_reward_w > pc.w_max:
         raise ValueError("neuromod.da_reward_w must be in [0, plasticity.w_max]")
     if nm.da_reward_w and nm.kind != "dopamine":
